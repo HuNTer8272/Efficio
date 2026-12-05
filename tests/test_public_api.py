@@ -7,8 +7,6 @@ import pytest
 import efficio
 
 PLANNED = [
-    "efficio.adapters.hf_trainer",
-    "efficio.adapters.lightning",
     "efficio.budget.planner",
     "efficio.preflight",
     "efficio.report.notify",
@@ -68,3 +66,19 @@ def test_nothing_planned_is_exported():
         "adapters",
     )
     assert not any(w in name.lower() for name in efficio.__all__ for w in planned_words)
+
+
+def test_adapters_are_lazy_and_not_exported_at_the_top():
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, efficio, efficio.adapters as a; "
+        "assert set(a.__all__) == {'HFTrainerCallback', 'LightningCallback'}; "
+        "assert 'transformers' not in sys.modules and 'lightning' not in sys.modules"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+    import efficio.adapters
+
+    with pytest.raises(AttributeError):
+        efficio.adapters.NoSuchAdapter  # noqa: B018

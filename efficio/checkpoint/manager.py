@@ -78,15 +78,25 @@ class StorageInUseError(DifferentRunError):
 
 def run_fingerprint(model, optimizer):
     """What identifies a run's checkpoints: the model's parameter names and shapes and the
-    optimizer type. The checkpoint mode is not part of it."""
+    optimizer type (an optimizer object, or its class name as a string). The checkpoint mode
+    is not part of it."""
     params = [[name, list(p.shape)] for name, p in model.named_parameters()]
-    kind = type(optimizer).__name__
+    kind = optimizer if isinstance(optimizer, str) else type(optimizer).__name__
     text = json.dumps({"parameters": params, "optimizer": kind})
     return {
         "hash": hashlib.sha256(text.encode()).hexdigest()[:16],
         "optimizer": kind,
         "parameters": len(params),
     }
+
+
+def parameters_match(saved, model):
+    """True when a saved fingerprint has the same parameter names and shapes as `model`,
+    whatever the optimizer. For the framework adapters, which must pick a checkpoint before
+    the framework creates the optimizer. A missing fingerprint counts as a match."""
+    if not saved:
+        return True
+    return run_fingerprint(model, saved.get("optimizer", ""))["hash"] == saved.get("hash")
 
 
 def describe_fingerprint(fp):

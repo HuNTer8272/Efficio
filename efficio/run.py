@@ -40,6 +40,8 @@ def _move(obj, device, channels_last=False):
         return obj.to(device, non_blocking=True)
     if isinstance(obj, dict):
         return {k: _move(v, device, channels_last) for k, v in obj.items()}
+    if isinstance(obj, tuple) and hasattr(obj, "_fields"):  # namedtuple: fields by position
+        return type(obj)(*(_move(v, device, channels_last) for v in obj))
     if isinstance(obj, (list, tuple)):
         return type(obj)(_move(v, device, channels_last) for v in obj)
     return obj

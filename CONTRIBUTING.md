@@ -20,14 +20,15 @@ Efficio supports PyTorch today. TensorFlow/Keras support is planned. Keep `effic
 | `efficio/interfaces.py` | Shared data objects: `HardwareInfo`, `Budget`, `TrainState` |
 | `efficio/run.py` | The `Run` class that ties everything together |
 | `efficio/env/` | Platform detection (Colab, Kaggle, local) and GPU detection |
-| `efficio/checkpoint/` | Atomic checkpoint save, exact resume, checkpoint modes (exact, light, smallest) |
+| `efficio/checkpoint/` | Atomic checkpoint save, exact resume, checkpoint modes (exact, light, smallest); `session.py` (`CheckpointSession`) runs resume, saves, uploads, the budget and shutdown-signal stop, and auto-shutdown for `Run` |
 | `efficio/storage/` | Checkpoint storage on the Hugging Face Hub or a folder (such as Google Drive), background upload and manifest |
-| `efficio/budget/shutdown.py` | Colab auto-shutdown (the budget stop itself is in `run.py`) |
+| `efficio/budget/shutdown.py` | Colab auto-shutdown (the budget stop itself is in `efficio/checkpoint/session.py`) |
 | `efficio/speed/` | DataLoader tuning, channels_last, GPU data pipeline, GPU augmentation |
 | `efficio/data/` | Image cache for large image datasets |
 | `efficio/report/` | Profiler and end-of-run report |
-| `efficio/adapters/`, `efficio/preflight.py` and other modules marked "Planned" | Planned features; any name used in them raises `NotImplementedError` |
-| `docs/` | Documentation, such as the troubleshooting guide |
+| `efficio/adapters/` | Hugging Face Trainer and PyTorch Lightning callbacks; they share `CheckpointSession` with `Run` |
+| `efficio/preflight.py` and other modules marked "Planned" | Planned features; any name used in them raises `NotImplementedError` |
+| `docs/` | Documentation: the troubleshooting guide and design notes for planned features |
 | `examples/` | Small runnable examples |
 | `benchmarks/` | Baseline vs Efficio comparisons and their results |
 | `tests/` | pytest tests (CPU only, so they run in CI) |

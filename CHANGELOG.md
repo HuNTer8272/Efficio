@@ -2,6 +2,24 @@
 
 All notable changes to Efficio are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-05
+
+Efficio for the Hugging Face Trainer and PyTorch Lightning: callbacks that bring the time budget, checkpoint modes, storage and resume to code that trains with `Trainer.train()` or `Trainer.fit()`, plus a fix for namedtuple batches. The callbacks are covered by CPU tests and still need GPU verification.
+
+### Added
+
+- Hugging Face Trainer and PyTorch Lightning callbacks: `efficio.adapters.HFTrainerCallback` (`pip install "efficio[hf]"`) and `efficio.adapters.LightningCallback` (`pip install "efficio[lightning]"`). They bring the time budget, checkpoint modes, trainable-only checkpoints, storage on the Hugging Face Hub or Google Drive, and resume to code that trains with `Trainer.train()` or `Trainer.fit()`. Call `resume_from(...)` before training, also on a fresh start, and pass its result to the framework.
+  - The budget is checked after each optimizer step. Efficio saves, waits for the upload, then asks the framework to stop, so the saved state is exact but the stop time is approximate.
+  - Resume goes through the framework's own mechanism: the Hugging Face Trainer gets a Trainer checkpoint folder written from Efficio's checkpoint, and Lightning reads Efficio's checkpoints through `checkpoint_io`, which you pass in `plugins=[...]`.
+  - The Hugging Face Trainer restores one CUDA random state; Efficio writes the first GPU's, so a checkpoint from Kaggle's 2x T4 resumes on a 1-GPU Colab.
+  - Multi-process training (`torchrun`, Lightning `strategy="ddp"`) raises an error for now.
+  - Needs transformers 4.57 or newer, or lightning 2.5 or newer (`lightning.pytorch`). With transformers 5, a mid-epoch resume is bit-identical to an unbroken run in CPU tests; transformers 4.x's own resume is not.
+  - Covered by CPU tests (transformers 4.57 and 5.26, lightning 2.5 and 2.6); not yet verified on a GPU.
+
+### Fixed
+
+- `run.loop()` no longer fails with a `TypeError` when the DataLoader yields namedtuple batches with more than one field; they are moved to the GPU and keep their type.
+
 ## [0.2.1] - 2026-11-16
 
 Fixes and polish, no new features: CI now also runs on Windows and macOS, pre-commit hooks run ruff, there is a [troubleshooting guide](https://github.com/HuNTer8272/Efficio/blob/main/docs/TROUBLESHOOTING.md), the Colab quick-start notebook explains `budget` and `checkpoint_mode`, and short runs say why some report tips are withheld.

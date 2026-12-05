@@ -21,8 +21,9 @@ jobs:
           cache: pip
       - name: Install CPU-only PyTorch
         run: pip install torch --index-url https://download.pytorch.org/whl/cpu
-      - name: Install Efficio with dev tools
-        run: pip install -e ".[dev]"
+      - name: Install Efficio with dev tools and the framework extras
+        # transformers and lightning, so the adapter tests run here (they skip elsewhere)
+        run: pip install -e ".[dev,hf,lightning]"
       - name: Lint
         run: ruff check .
       - name: Format check

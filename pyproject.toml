@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "efficio"
-version = "0.2.1"
+version = "0.3.0"
 description = "Get more training out of every GPU hour on Colab, Kaggle and local GPUs: mixed precision, faster data loading, time budgets and exact resume for PyTorch."
 readme = "README.md"
 license = "MIT"
@@ -43,6 +43,8 @@ Issues = "https://github.com/HuNTer8272/Efficio/issues"
 
 [project.optional-dependencies]
 hub = ["huggingface_hub>=0.23"]
+hf = ["transformers>=4.57", "accelerate>=0.26"]
+lightning = ["lightning>=2.5"]
 dev = ["pytest", "ruff", "build", "twine"]
 
 [tool.setuptools.packages.find]
