@@ -73,6 +73,7 @@ Free GPUs on Colab and Kaggle have strict time limits, and much of that time is 
 These work and are covered by CPU tests, but haven't been confirmed on a GPU yet:
 
 - **Same data order after a resume with a shuffled DataLoader** (per-epoch seeded shuffle).
+- **Hugging Face Trainer and PyTorch Lightning callbacks** (`efficio.adapters`): time budget, checkpoint modes, storage and resume for code that trains with `Trainer.train()` or `Trainer.fit()`. See [Hugging Face Trainer and PyTorch Lightning](#hugging-face-trainer-and-pytorch-lightning).
 
 The large-image features (ImageCache, CachedImageDataset, GPU augmentation through `gpu_transform`, `evaluate_mode`) have been verified on Kaggle (Tesla T4) but not yet on Colab.
 
@@ -240,6 +241,49 @@ run.report()
 
 Checkpoints are loaded with Python's pickle, as `torch.load` does. Only resume from a repo or folder you control.
 
+### Hugging Face Trainer and PyTorch Lightning
+
+If a framework runs your training loop, add Efficio as a callback instead of using `Run`. You get the time budget, checkpoint modes, trainable-only checkpoints, storage and resume. Precision, gradient accumulation and data loading stay the framework's settings. Needs GPU verification (see above).
+
+```python
+# pip install "efficio[hf]"
+from transformers import Trainer, TrainingArguments
+from efficio.adapters import HFTrainerCallback
+
+# Create it first: the budget clock starts here.
+efficio_cb = HFTrainerCallback(budget="2h", storage="hf://user/repo")
+args = TrainingArguments(output_dir="out", num_train_epochs=3, fp16=True, save_strategy="no")
+trainer = Trainer(model=model, args=args, train_dataset=train_ds, callbacks=[efficio_cb])
+trainer.train(resume_from_checkpoint=efficio_cb.resume_from(trainer))  # None on a fresh start
+efficio_cb.report()
+```
+
+```python
+# pip install "efficio[lightning]"
+import lightning.pytorch as pl
+from efficio.adapters import LightningCallback
+
+efficio_cb = LightningCallback(budget="2h", storage="hf://user/repo")
+trainer = pl.Trainer(
+    max_epochs=20,
+    precision="16-mixed",
+    callbacks=[efficio_cb],
+    plugins=[efficio_cb.checkpoint_io],
+    enable_checkpointing=False,
+)
+trainer.fit(model, train_loader, ckpt_path=efficio_cb.resume_from(trainer, model))
+efficio_cb.report()
+```
+
+- **Always call `resume_from(...)`**, also on a fresh start. That's where Efficio picks the checkpoint to resume from (this machine's, or a newer one in storage) and checks the storage. It returns `None` when there is nothing to resume.
+- **The callbacks take `Run`'s checkpoint arguments:** `budget`, `checkpoint_dir`, `save_every_minutes`, `resume`, `checkpoint_mode`, `save_trainable_only`, `async_save`, `storage`, `keep_remote`, `overwrite_storage`, `upload_timeout`, `shutdown_when_done` and `verbose`.
+- **The stop time is approximate.** Efficio can only check the budget after an optimizer step and ask the framework to stop. Work the framework does after that (an evaluation, `load_best_model_at_end`) isn't covered, so raise the safety margin if you evaluate rarely but for a long time. The saved state itself is exact.
+- **Turn off the framework's own checkpoints** (`save_strategy="no"`, `enable_checkpointing=False`). Otherwise there are two sets of checkpoints on the disk. Efficio warns if they are on.
+- **Resume:** with transformers 5, a run resumed mid-epoch continues exactly where it stopped (same data order, dropout and optimizer state as an unbroken run, in CPU tests). transformers 4.x resumes at the right step, but its own resume isn't bit-identical, with or without Efficio. With Lightning that holds for a stop at the end of an epoch; a mid-epoch resume continues the step count, but Lightning itself doesn't promise the same data order there.
+- **On a shutdown signal (SIGTERM)**, Lightning raises `SIGTERMException` from `fit()` after Efficio has saved.
+- **Versions:** tested with transformers 4.57 and 5.26, and Lightning 2.5 and 2.6 (`lightning.pytorch`; the older `pytorch_lightning` package isn't supported yet).
+- **One process only.** DataParallel on Kaggle's 2x T4 is fine; multi-process training (`torchrun`, `strategy="ddp"`) is refused for now.
+
 ## Results
 
 These are single runs on free notebook GPUs, so read them as examples, not guarantees: speedups depend on the model, the data pipeline and how many CPU cores you get. The baselines are plain PyTorch in fp32 without any Efficio feature. Epoch-time averages leave out the first (warm-up) epoch. The raw results are in [`benchmarks/results/`](https://github.com/HuNTer8272/Efficio/tree/main/benchmarks/results) and the scripts in [`benchmarks/`](https://github.com/HuNTer8272/Efficio/tree/main/benchmarks).
@@ -310,12 +354,13 @@ Building the cache took about 36 s on cold files (139 images/s); later runs reus
 - A [troubleshooting guide](https://github.com/HuNTer8272/Efficio/blob/main/docs/TROUBLESHOOTING.md)
 - An updated quick-start notebook
 
-**0.3.0 (next, in progress)**
+**0.3.x (next, one feature per release)**
 
-- Hugging Face Trainer and PyTorch Lightning callback support
-- LoRA/PEFT adapter checkpoints
-- Out-of-memory recovery with automatic batch size adjustment
-- Kaggle 2x T4 DDP support
+- **0.3.0:** Hugging Face Trainer and PyTorch Lightning callbacks
+- **0.3.1:** out-of-memory recovery with automatic batch size adjustment
+- **0.3.2:** LoRA/PEFT adapter checkpoints
+- **0.3.3:** Kaggle 2x T4 DDP support
+- **0.3.4:** continue a run that was trained without Efficio from its plain PyTorch checkpoint
 
 **Later, not planned in detail**
 

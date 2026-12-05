@@ -1,7 +1,8 @@
 # Design: Hugging Face Trainer and PyTorch Lightning adapters
 
-Status: **design for review**. Nothing here is implemented yet; `efficio/adapters/hf_trainer.py`
-and `efficio/adapters/lightning.py` are still planned stubs. Target release: 0.3.0.
+Status: **implemented for 0.3.0** (CPU tests; GPU verification pending). The design is kept as
+written; where the implementation settled an open question or differs, see "Implementation
+notes" at the end.
 
 ## Goal
 
@@ -374,3 +375,27 @@ the manifest, that is a separate change and needs both maintainers to agree.
    "Planned" or "needs GPU verification" until the GPU checks pass.
 7. **GPU verification:** Colab T4 budget stop + resume for both adapters, and a Kaggle 2x T4 →
    Colab T4 resume for HF.
+
+## Implementation notes (0.3.0)
+
+- **Fingerprint before the optimizer exists (E3).** `resume_from()` compares only the parameter
+  names and shapes: `parameters_match()` recomputes a saved fingerprint's hash with this model
+  and the saved optimizer name. The storage owner check does the same until training starts.
+  When training starts the full fingerprint is set; a different optimizer type only warns,
+  because the framework has already loaded the checkpoint by then.
+- **HF RNG file.** In one process the Trainer restores a single CUDA state
+  (`set_rng_state`, not `set_rng_state_all`), so the adapter writes GPU 0's state. The temporary
+  `hf_resume/` folder is deleted at the first `on_step_end` (the Trainer reads `rng_state.pth`
+  just before the first step) or at `on_train_end`.
+- **Lightning RNG (Q6).** Restored in `on_fit_start`: Lightning creates the training data
+  iterator, which draws the shuffle order, before `on_train_start`. With that, a stop at the end
+  of an epoch resumes bit-identically in the CPU test; mid-epoch only the step count is checked.
+- **Lightning SIGTERM (Q7).** The adapter reads `trainer.received_sigterm` and installs no
+  handler. Lightning raises `SIGTERMException` at the end of that batch, so `on_exception` saves
+  too, in case the signal came after `on_train_batch_end` looked.
+- **Lightning package (Q8).** `lightning.pytorch` only; `pytorch_lightning` is not supported yet.
+- **Q1.** Warn only. Lightning files outside Efficio's checkpoint folder (a `ModelCheckpoint`'s)
+  are written and read as Lightning normally does, not encoded or uploaded.
+- **Q2, Q3.** No one-call wrapper; precision is warn-only.
+- **Not done yet:** Q4 (PEFT, quantized bases) and Q5 (8-bit optimizers in light mode) wait for
+  the PEFT release.

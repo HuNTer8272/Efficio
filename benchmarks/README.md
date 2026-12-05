@@ -145,6 +145,18 @@ python benchmarks/verify_cloud_resume.py --phase both --storage ./verify_store -
 python benchmarks/verify_gpu_features.py
 ```
 
+## Hugging Face Trainer and Lightning adapters
+
+`verify_adapters.py` stops a run of each adapter with the time budget in the middle of an epoch, resumes it with a new callback and compares the final loss with an uninterrupted run. Mixed precision is on (fp16 on a T4), so the gradient scaler is saved and restored too. It prints PASS or FAIL for the stop, the step it stopped at, the checkpoint, the resume step, the final step and the loss gap (limit 0.05). It needs `pip install "efficio[hf,lightning]"`.
+
+```bash
+python benchmarks/verify_adapters.py                    # both adapters; --only hf or --only lightning
+python benchmarks/verify_adapters.py --quick            # CPU smoke test
+# across machines: stop on one (e.g. Kaggle 2x T4), resume on another (e.g. Colab)
+python benchmarks/verify_adapters.py --only hf --phase stop   --storage hf://USER/efficio-verify
+python benchmarks/verify_adapters.py --only hf --phase resume --storage hf://USER/efficio-verify
+```
+
 ## Results
 
 Each run writes a JSON file to `benchmarks/results/`, named `{run}_{platform}_{timestamp}.json`. Commit these files so the whole team can compare results across platforms. Only report numbers that came from a real run.
