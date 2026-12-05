@@ -293,6 +293,43 @@ def test_hf_shutdown_signal_saves_and_stops(tmp_path):
     assert _files(tmp_path / "h")[-1] == "ckpt_step000000005.pt"
 
 
+def test_hf_safety_margin_can_be_raised(tmp_path):
+    pytest.importorskip("transformers")
+    from efficio.adapters import HFTrainerCallback
+
+    cb = HFTrainerCallback(budget="2h", checkpoint_dir=str(tmp_path / "m"), verbose=False)
+    assert cb.budget is cb.session.budget and cb.budget.safety_margin_seconds == 600
+    cb.budget.safety_margin_seconds = 7200  # more than the budget: stop after the first step
+    trainer = _hf_trainer(tmp_path, cb, _HFModel())
+    trainer.train(resume_from_checkpoint=cb.resume_from(trainer))
+    assert cb.should_stop and cb.state.step == 1
+
+
+def test_hf_train_again_after_a_crash_restores_the_sigterm_handler(tmp_path):
+    pytest.importorskip("transformers")
+    import signal
+
+    from efficio.adapters import HFTrainerCallback
+
+    class Crashes(_HFModel):
+        calls = 0
+
+        def forward(self, x, labels=None):
+            Crashes.calls += 1
+            if Crashes.calls == 3:
+                raise RuntimeError("crash in step 3")
+            return super().forward(x, labels)
+
+    original = signal.getsignal(signal.SIGTERM)
+    cb = HFTrainerCallback(checkpoint_dir=str(tmp_path / "c"), verbose=False)
+    trainer = _hf_trainer(tmp_path, cb, Crashes())
+    with pytest.raises(RuntimeError, match="crash in step 3"):
+        trainer.train(resume_from_checkpoint=cb.resume_from(trainer))
+    trainer.train(resume_from_checkpoint=cb.resume_from(trainer))  # the user tries again
+    assert cb.session.stop_reason == "finished"
+    assert signal.getsignal(signal.SIGTERM) is original
+
+
 def test_lightning_sigterm_saves_before_fit_raises(tmp_path):
     pl = pytest.importorskip("lightning.pytorch")
     from lightning.pytorch.utilities.exceptions import SIGTERMException

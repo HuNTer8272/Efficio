@@ -2,6 +2,13 @@
 
 All notable changes to Efficio are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `HFTrainerCallback` and `LightningCallback` now have a `budget` attribute, as `Run` does, so the safety margin can be raised (`efficio_cb.budget.safety_margin_seconds = 1200`). The 0.3.0 README advised raising it, but there was no way to.
+- `HFTrainerCallback`: calling `trainer.train()` again after an earlier call raised an error no longer leaves Efficio's shutdown-signal handler installed for good. Before, a later SIGTERM only set a flag nobody read, so it no longer stopped the process.
+
 ## [0.3.0] - 2026-12-05
 
 Efficio for the Hugging Face Trainer and PyTorch Lightning: callbacks that bring the time budget, checkpoint modes, storage and resume to code that trains with `Trainer.train()` or `Trainer.fit()`, plus a fix for namedtuple batches. Both were checked on a Colab T4: a budget stop in the middle of an epoch and the resume.
