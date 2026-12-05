@@ -47,3 +47,18 @@ def test_resume_roundtrip(tmp_path):
     state = mgr.load(model2, opt2)
     assert state["step"] == 3
     assert torch.equal(model.weight, model2.weight)
+
+
+def test_move_keeps_namedtuple_batches():
+    torch = pytest.importorskip("torch")
+    from collections import namedtuple
+
+    from efficio.run import _move
+
+    Batch = namedtuple("Batch", ["x", "y", "name"])
+    batch = Batch(torch.ones(2, 3), [torch.zeros(2)], "a")
+    moved = _move(batch, torch.device("cpu"))
+    assert type(moved) is Batch
+    assert torch.equal(moved.x, batch.x) and torch.equal(moved.y[0], batch.y[0])
+    assert moved.name == "a"
+    assert _move((torch.ones(1), 2), torch.device("cpu"))[1] == 2  # plain tuples as before

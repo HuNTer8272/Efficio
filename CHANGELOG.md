@@ -2,6 +2,12 @@
 
 All notable changes to Efficio are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `run.loop()` no longer fails with a `TypeError` when the DataLoader yields namedtuple batches with more than one field; they are moved to the GPU and keep their type.
+
 ## [0.2.1] - 2026-11-16
 
 Fixes and polish, no new features: CI now also runs on Windows and macOS, pre-commit hooks run ruff, there is a [troubleshooting guide](https://github.com/HuNTer8272/Efficio/blob/main/docs/TROUBLESHOOTING.md), the Colab quick-start notebook explains `budget` and `checkpoint_mode`, and short runs say why some report tips are withheld.
