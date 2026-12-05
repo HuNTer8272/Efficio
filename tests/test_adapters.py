@@ -293,6 +293,18 @@ def test_hf_shutdown_signal_saves_and_stops(tmp_path):
     assert _files(tmp_path / "h")[-1] == "ckpt_step000000005.pt"
 
 
+def test_hf_safety_margin_can_be_raised(tmp_path):
+    pytest.importorskip("transformers")
+    from efficio.adapters import HFTrainerCallback
+
+    cb = HFTrainerCallback(budget="2h", checkpoint_dir=str(tmp_path / "m"), verbose=False)
+    assert cb.budget is cb.session.budget and cb.budget.safety_margin_seconds == 600
+    cb.budget.safety_margin_seconds = 7200  # more than the budget: stop after the first step
+    trainer = _hf_trainer(tmp_path, cb, _HFModel())
+    trainer.train(resume_from_checkpoint=cb.resume_from(trainer))
+    assert cb.should_stop and cb.state.step == 1
+
+
 def test_hf_train_again_after_a_crash_restores_the_sigterm_handler(tmp_path):
     pytest.importorskip("transformers")
     import signal
