@@ -1,7 +1,9 @@
 # Design: out-of-memory recovery with automatic micro-batch size
 
-Status: **design for review**. Nothing here is implemented yet; `efficio/speed/batch_size.py` is
-still a planned stub. Target release: 0.3.0.
+Status: **implemented for 0.3.1, needs GPU verification** (`efficio/speed/batch_size.py`,
+`Run.backward_batch`, `benchmarks/verify_oom_recovery.py`). The open questions were not answered
+before implementation; the implementation follows each question's proposal, listed in
+"Decisions taken in the implementation" at the end, and can change after review.
 
 ## Goal
 
@@ -405,3 +407,32 @@ more than one process.
 5. `benchmarks/verify_oom_recovery.py` and the T4 run.
 6. README, CHANGELOG and the "Out of memory during training" section of the troubleshooting
    guide.
+
+## Decisions taken in the implementation
+
+Pending review of Q1-Q9; each follows the proposal above.
+
+- **Q1 BatchNorm:** (a) split and warn once. In addition, a micro-batch never has fewer than 2
+  samples when the model has BatchNorm in training mode (one sample makes it raise), and piece
+  sizes are chosen so that no piece has one sample.
+- **Q2:** only `torch.cuda.OutOfMemoryError` is caught.
+- **Q3:** set-aside gradients stay where they are and move to CPU memory after the first failure.
+- **Q4:** the batch must fit on the GPU; `run.loop()` still moves it whole.
+- **Q5:** the size never grows within a run. A resume on a GPU with more memory starts from the
+  whole batch again.
+- **Q6:** `run.autocast()` is unchanged; the troubleshooting guide points to `backward_batch()`.
+- **Q7:** `loss_fn` returns only the loss.
+- **Q8:** `expandable_segments` is mentioned in the troubleshooting guide only.
+- **Q9:** `backward_batch()` raises when `torch.distributed` runs more than one process.
+
+Other details:
+
+- Buffers that are protected: those of BatchNorm and InstanceNorm modules (`_NormBase`), the ones a
+  forward pass changes. Other buffers changed inside `loss_fn` are not restored after a failed
+  attempt.
+- Any other error inside `backward_batch()` also discards that attempt's gradients, buffers and
+  random draws, gives back the earlier batches' gradients, and is raised unchanged.
+- After an unrecoverable error, `run.save()` and `backward_batch()` raise, so no checkpoint marks
+  the failed batch as trained.
+- With a count function for `loss_reduction`, it is only called when a batch is split; an
+  unsplit batch runs exactly like `run.autocast()` plus `run.backward()`.

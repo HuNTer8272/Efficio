@@ -74,6 +74,7 @@ Free GPUs on Colab and Kaggle have strict time limits, and much of that time is 
 These work and are covered by CPU tests, but haven't been confirmed on a GPU yet:
 
 - **Same data order after a resume with a shuffled DataLoader** (per-epoch seeded shuffle).
+- **Out-of-memory recovery** (`run.backward_batch(...)`, new in 0.3.1): when a batch doesn't fit in GPU memory, Efficio splits it into smaller micro-batches and does it again. The optimizer still sees the whole batch, and the smaller size is kept and saved in checkpoints. Covered by CPU tests with a simulated out-of-memory error; the GPU check (`benchmarks/verify_oom_recovery.py`) hasn't been run yet. See [Out-of-memory recovery](#out-of-memory-recovery).
 
 The large-image features (ImageCache, CachedImageDataset, GPU augmentation through `gpu_transform`, `evaluate_mode`) have been verified on Kaggle (Tesla T4) but not yet on Colab.
 
@@ -134,6 +135,31 @@ run.step()
 with run.evaluate_mode():  # eval mode, no gradients, mixed precision
     val_loss = loss_fn(model(x_val), y_val)
 ```
+
+### Out-of-memory recovery
+
+New in 0.3.1, needs GPU verification. Use `run.backward_batch` instead of `run.autocast()` plus `run.backward()`:
+
+```python
+def loss_fn(batch):
+    x, y = batch
+    return torch.nn.functional.cross_entropy(model(x), y)  # a mean over the samples
+
+
+for batch in run.loop(train_loader, epochs=20):
+    loss = run.backward_batch(batch, loss_fn, loss_reduction="mean")
+    run.clip_grad_norm(1.0)  # optional, as before
+    run.step()
+```
+
+On `torch.cuda.OutOfMemoryError`, Efficio throws away that attempt (its gradients, BatchNorm statistics and random draws), halves the micro-batch size and does the same batch again in pieces whose gradients add up to the whole batch's. Gradients of earlier accumulation batches are kept. Later batches start at the smaller size, and a resume on a GPU with the same or less memory starts there too. `Run(micro_batch_size=16)` sets a size from the start.
+
+- **`loss_reduction` is required:** `"mean"` for a mean over the samples, `"sum"` for a sum, or a function that counts what the loss averages over, such as non-padding tokens: `lambda b: (b["labels"] != -100).sum()`. A wrong value gives wrong gradients, and Efficio can't detect it.
+- **`loss_fn` may run more than once** for the same batch, so don't update metrics inside it. Use the loss that `backward_batch` returns.
+- **Don't use it for losses that compare samples within the batch** (contrastive losses such as CLIP or SimCLR, triplet mining, Dice or F1 computed over the whole batch). Use `run.backward()` for those.
+- **BatchNorm** in training mode normalizes each micro-batch with its own statistics, which changes training slightly; Efficio warns and never goes below 2 samples per micro-batch. GroupNorm and LayerNorm aren't affected.
+- **Batches it can split:** tensors (along dimension 0), dicts, tuples, lists and namedtuples of them, `None` and 0-dim tensors. For anything else, or a tensor shared by all samples whose length happens to equal the batch size, pass `split_fn=lambda batch, start, end: ...`.
+- **Not covered:** out-of-memory errors when moving the model or a batch to the GPU, in `optimizer.step()`, validation or checkpoint saves. If even the smallest micro-batch doesn't fit, it raises; run the same code again to resume from the last checkpoint.
 
 ### Checkpoint options
 
@@ -358,7 +384,7 @@ Building the cache took about 36 s on cold files (139 images/s); later runs reus
 
 **0.3.x (next, one feature per release)**
 
-- **0.3.1:** out-of-memory recovery with automatic batch size adjustment
+- **0.3.1 (in progress):** out-of-memory recovery with an automatic micro-batch size (`run.backward_batch`)
 - **0.3.2:** LoRA/PEFT adapter checkpoints
 - **0.3.3:** Kaggle 2x T4 DDP support
 - **0.3.4:** continue a run that was trained without Efficio from its plain PyTorch checkpoint

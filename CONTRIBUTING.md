@@ -23,7 +23,7 @@ Efficio supports PyTorch today. TensorFlow/Keras support is planned. Keep `effic
 | `efficio/checkpoint/` | Atomic checkpoint save, exact resume, checkpoint modes (exact, light, smallest); `session.py` (`CheckpointSession`) runs resume, saves, uploads, the budget and shutdown-signal stop, and auto-shutdown for `Run` |
 | `efficio/storage/` | Checkpoint storage on the Hugging Face Hub or a folder (such as Google Drive), background upload and manifest |
 | `efficio/budget/shutdown.py` | Colab auto-shutdown (the budget stop itself is in `efficio/checkpoint/session.py`) |
-| `efficio/speed/` | DataLoader tuning, channels_last, GPU data pipeline, GPU augmentation |
+| `efficio/speed/` | DataLoader tuning, channels_last, GPU data pipeline, GPU augmentation, out-of-memory recovery with micro-batches (`batch_size.py`, used by `Run.backward_batch`) |
 | `efficio/data/` | Image cache for large image datasets |
 | `efficio/report/` | Profiler and end-of-run report |
 | `efficio/adapters/` | Hugging Face Trainer and PyTorch Lightning callbacks; they share `CheckpointSession` with `Run` |

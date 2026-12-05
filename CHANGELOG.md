@@ -4,6 +4,17 @@ All notable changes to Efficio are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Out-of-memory recovery: `run.backward_batch(batch, loss_fn, loss_reduction)` replaces `run.autocast()` plus `run.backward()`. On `torch.cuda.OutOfMemoryError` it throws away the failed attempt (gradients, BatchNorm running statistics, random states), halves the micro-batch size and does the same batch again in micro-batches whose gradients add up to the whole batch's. The optimizer still sees the whole batch; gradients of earlier accumulation batches are kept.
+  - `loss_reduction` is required: `"mean"`, `"sum"`, or a function counting what the loss is a mean over (for example non-padding tokens).
+  - The size found is kept for later batches and saved in checkpoints; a resume on a GPU with the same or less memory starts at it. `Run(micro_batch_size=...)` sets a maximum from the start.
+  - Pieces differ in size by at most one sample. With BatchNorm in training mode Efficio warns once and never goes below 2 samples per pass.
+  - Batches of tensors, dicts, tuples, lists and namedtuples are split automatically; `split_fn=` handles anything else. An unsplittable batch raises an error that names the position, only when a split is needed.
+  - If the smallest micro-batch still doesn't fit, it raises `torch.cuda.OutOfMemoryError` with the GPU's free memory, and `run.save()` refuses afterwards, so no checkpoint marks the failed batch as trained.
+  - The report shows the split (`micro-batches : batch 64 split into 4 x 16 (2 out-of-memory retries)`).
+  - Code that uses `run.backward()` behaves as before. Covered by CPU tests with a simulated out-of-memory error; `benchmarks/verify_oom_recovery.py` checks it on a GPU and has not been run yet.
+
 ### Fixed
 
 - `HFTrainerCallback` and `LightningCallback` now have a `budget` attribute, as `Run` does, so the safety margin can be raised (`efficio_cb.budget.safety_margin_seconds = 1200`). The 0.3.0 README advised raising it, but there was no way to.
