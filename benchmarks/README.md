@@ -157,6 +157,13 @@ python benchmarks/verify_adapters.py --only hf --phase stop   --storage hf://USE
 python benchmarks/verify_adapters.py --only hf --phase resume --storage hf://USER/efficio-verify
 ```
 
+`verify_oom_recovery.py` checks out-of-memory recovery (`run.backward_batch`) with real out-of-memory errors: it sets a memory limit with `torch.cuda.set_per_process_memory_fraction`, between the measured peak memory of a quarter batch and of the whole batch. It prints PASS or FAIL for: the recovery, gradients against the whole batch's (fp32), the failed attempt's memory being freed, two recoveries in one run, the final loss of mixed-precision training against an unsplit run (limit 0.05), and a budget stop whose resume starts at the saved micro-batch size with no new retry. It also prints the measured time of the recovered step. It needs a CUDA GPU.
+
+```bash
+python benchmarks/verify_oom_recovery.py
+python benchmarks/verify_oom_recovery.py --batch-size 2048 --hidden 2048   # if the GPU has little memory
+```
+
 ## Results
 
 Each run writes a JSON file to `benchmarks/results/`, named `{run}_{platform}_{timestamp}.json`. Commit these files so the whole team can compare results across platforms. Only report numbers that came from a real run.
