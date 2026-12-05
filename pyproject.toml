@@ -43,6 +43,8 @@ Issues = "https://github.com/HuNTer8272/Efficio/issues"
 
 [project.optional-dependencies]
 hub = ["huggingface_hub>=0.23"]
+hf = ["transformers>=4.57", "accelerate>=0.26"]
+lightning = ["lightning>=2.5"]
 dev = ["pytest", "ruff", "build", "twine"]
 
 [tool.setuptools.packages.find]

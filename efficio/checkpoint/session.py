@@ -17,6 +17,7 @@ from .manager import (
     StorageInUseError,
     _efficio_version,
     checkpoint_step,
+    parameters_match,
 )
 
 
@@ -84,6 +85,9 @@ class CheckpointSession:
         self.last_save = time.time()
         self.stop_reason = None  # set by poll(), or by the loop owner ("finished")
         self.signal_received = False
+        # Set by the adapters until the framework has created the optimizer: storage and
+        # resume checks then compare only the parameter names and shapes with this model.
+        self.fingerprint_model = None
 
     # ---------- resume ----------
     def resume_file(self):
@@ -145,7 +149,11 @@ class CheckpointSession:
         """True for a manifest entry saved by a different run (entries from before the
         fingerprint have none and count as this run's)."""
         saved = entry.get("fingerprint")
-        return bool(saved) and saved.get("hash") != self.ckpt.fingerprint["hash"]
+        if not saved:
+            return False
+        if self.fingerprint_model is not None:  # adapters, before the optimizer exists
+            return not parameters_match(saved, self.fingerprint_model)
+        return saved.get("hash") != self.ckpt.fingerprint["hash"]
 
     def check_storage_owner(self):
         """Refuse to write into storage that holds another run's checkpoints, unless
@@ -229,17 +237,26 @@ class CheckpointSession:
         """Save a checkpoint and, with storage, upload it. Returns the path. A blocking save
         also waits for the upload (up to upload_timeout seconds) and says whether it
         succeeded; with blocking=False both run in the background."""
+        return self.save_with(
+            lambda: self.ckpt.save(
+                train_state,
+                model,
+                optimizer,
+                scheduler,
+                scaler,
+                extra=extra,
+                blocking=blocking,
+            ),
+            train_state,
+            blocking,
+        )
+
+    def save_with(self, write, train_state, blocking=True):
+        """Like save(), but `write()` writes the checkpoint (through self.ckpt) and returns
+        its path. Used where a framework builds the checkpoint itself (Lightning)."""
         if self.remote is not None:
             self.remote.wait()  # one upload at a time; its file must stay until done
-        path = self.ckpt.save(
-            train_state,
-            model,
-            optimizer,
-            scheduler,
-            scaler,
-            extra=extra,
-            blocking=blocking,
-        )
+        path = write()
         self.last_save = time.time()
         self.saves += 1
         if self.ckpt.pending:
