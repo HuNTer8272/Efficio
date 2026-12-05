@@ -10,6 +10,10 @@ Usage:
         run.clip_grad_norm(1.0)      # optional, works with fp16 and gradient accumulation
         run.step()
     run.report()
+
+Out-of-memory recovery: replace autocast() + backward() with backward_batch(), which splits
+a batch that doesn't fit into micro-batches and does it again:
+    loss = run.backward_batch(batch, loss_fn, loss_reduction="mean")
 """
 
 import contextlib
@@ -26,6 +30,7 @@ from .data.image_cache import CachedImageDataset
 from .env import default_checkpoint_dir, describe, detect_hardware
 from .interfaces import Budget, TrainState
 from .report.profiler import GpuUtilSampler, Profiler, tips, withheld_tips_note
+from .speed.batch_size import REDUCTIONS, MicroBatcher
 from .speed.dataloader import optimize_loader, seeded_shuffle
 from .speed.gpu_data import GPULoader, fits_on_gpu
 from .speed.memory_format import use_channels_last
@@ -82,7 +87,7 @@ class Run:
     budget: e.g. "2h" or "90m"; the run saves and stops 10 minutes before it ends.
     checkpoint_dir: where checkpoints go (default: a sensible folder per platform).
     save_every_minutes: periodic checkpoint interval.
-    grad_accum_steps: micro-batches per optimizer step.
+    grad_accum_steps: loader batches (accumulation batches) per optimizer step.
     resume: "auto" (default) or True: continue from the latest checkpoint (in checkpoint_dir,
         or in storage if that one is newer). A checkpoint saved by a different run (other
         parameter names or shapes, or another optimizer type) is never resumed: with "auto"
@@ -114,6 +119,9 @@ class Run:
     upload_timeout: seconds a budget, shutdown-signal or final save waits for its upload.
     shutdown_when_done: on Colab, release the runtime after run.report() once the final
         checkpoint is confirmed in storage, so no GPU quota is wasted (default False).
+    micro_batch_size: for backward_batch() only. None (default): each batch runs whole and
+        is split into micro-batches only after an out-of-memory error. A number: never put
+        more samples than this in one forward pass (still halved if that doesn't fit).
     """
 
     def __init__(
@@ -134,6 +142,7 @@ class Run:
         overwrite_storage=False,
         upload_timeout=120,
         shutdown_when_done=False,
+        micro_batch_size=None,
     ):
         if save_trainable_only not in ("auto", True, False):
             raise ValueError(
@@ -141,6 +150,14 @@ class Run:
             )
         if resume not in ("auto", True, False):
             raise ValueError(f'resume must be "auto", True or False, not {resume!r}')
+        if micro_batch_size is not None and (
+            isinstance(micro_batch_size, bool)
+            or not isinstance(micro_batch_size, int)
+            or micro_batch_size < 1
+        ):
+            raise ValueError(
+                f"micro_batch_size must be None or a whole number >= 1, not {micro_batch_size!r}"
+            )
         self.profiler = Profiler()  # setup time is measured from here
         self.hw = detect_hardware()
         self.device = torch.device(self.hw.device)
@@ -184,7 +201,9 @@ class Run:
 
         self.model = self.optimizer = self.scheduler = None
         self.scaler = _make_scaler(self.hw.precision == "fp16")
-        self._micro = 0  # micro-batches since the last optimizer step
+        self._micro = 0  # accumulation batches since the last optimizer step
+        self._micro_batch_size = micro_batch_size
+        self._batcher = MicroBatcher(micro_batch_size, self.hw.vram_gb)
         self._resumed_from = None
         self._log(describe(self.hw))
         if self.hw.device == "cuda":
@@ -253,11 +272,22 @@ class Run:
                     setattr(self.state, k, v)
                 self._resumed_from = (saved["epoch"], saved["batch_in_epoch"])
                 self._shuffle_seed = self.ckpt.extra.get("shuffle_seed")
+                self._resume_micro_batch(self.ckpt.extra.get("micro_batch"))
                 self._log(
                     f"[efficio] resumed from epoch {saved['epoch']}, "
                     f"batch {saved['batch_in_epoch']}, step {saved['step']}"
                 )
         return self.model, self.optimizer
+
+    def _resume_micro_batch(self, saved):
+        size = MicroBatcher.resume_size(saved, self._micro_batch_size, self.hw.vram_gb)
+        self._batcher.size = size
+        if size is not None and self._micro_batch_size is None:
+            self._batcher.batch_size = saved.get("batch_size")
+            self._log(
+                f"[efficio] micro-batches: starting at {size} samples per pass, the size this "
+                "run needed before the resume"
+            )
 
     @contextlib.contextmanager
     def autocast(self):
@@ -384,6 +414,68 @@ class Run:
         """Backward pass with gradient scaling (fp16) and gradient accumulation."""
         self.scaler.scale(loss / self.state.grad_accum_steps).backward()
 
+    def backward_batch(self, batch, loss_fn, loss_reduction, split_fn=None):
+        """Forward and backward pass for one batch, with out-of-memory recovery. Use it
+        instead of `with run.autocast(): loss = ...` plus run.backward(loss).
+
+        loss_fn(batch) returns the scalar loss of a batch (or of a piece of it). It runs
+        under autocast and may run more than once, so it must not have side effects such as
+        adding to a metric. On torch.cuda.OutOfMemoryError the batch is split into smaller
+        micro-batches whose gradients add up to the whole batch's, and done again; the
+        optimizer still sees the whole batch, and the smaller size is kept for later batches.
+
+        loss_reduction (required, Efficio can't detect it): "mean" if the loss is a mean
+        over the samples, "sum" if it is a sum, or a function count(batch) -> number when
+        it is a mean over something else, e.g. non-padding tokens:
+        lambda b: (b["labels"] != -100).sum().
+        split_fn(batch, start, end): optional, returns samples start:end of the batch, for
+        batches Efficio can't split itself (tensors along dimension 0, dicts, tuples, lists,
+        namedtuples).
+
+        Returns the detached loss of the whole batch, for logging. Don't split losses that
+        compare samples in the batch (contrastive, triplet, batch-wise Dice or F1): use
+        run.backward() for those.
+        """
+        if self.model is None:
+            raise RuntimeError("call run.prepare(model, optimizer) before backward_batch()")
+        if not (loss_reduction in REDUCTIONS or callable(loss_reduction)):
+            raise ValueError(
+                'loss_reduction must be "mean", "sum" or a function count(batch) -> number, '
+                f"not {loss_reduction!r}"
+            )
+        if self._batcher.failed:
+            raise RuntimeError(
+                "backward_batch() failed earlier in this run because one sample did not fit in "
+                "GPU memory; run the same code again to resume from the last checkpoint"
+            )
+        if torch.distributed.is_available() and torch.distributed.is_initialized():
+            if torch.distributed.get_world_size() > 1:
+                raise RuntimeError(
+                    "backward_batch() supports one training process; multi-GPU (DDP) "
+                    "support is planned for a later release"
+                )
+        return self._batcher.run(
+            batch,
+            loss_fn,
+            loss_reduction,
+            model=self.model,
+            params=self._grad_params(),
+            autocast=self.autocast,
+            backward=self.backward,
+            split_fn=split_fn,
+        )
+
+    def _grad_params(self):
+        """The model's and the optimizer's parameters, each once."""
+        seen, params = set(), []
+        groups = [{"params": list(self.model.parameters())}] + list(self.optimizer.param_groups)
+        for group in groups:
+            for p in group["params"]:
+                if id(p) not in seen:
+                    seen.add(id(p))
+                    params.append(p)
+        return params
+
     def clip_grad_norm(self, max_norm, norm_type=2.0):
         """Clip the gradient norm of the optimizer's parameters. Call it between backward()
         and step(). With fp16 the gradients are unscaled first, so max_norm is in real units.
@@ -417,14 +509,25 @@ class Run:
         written; blocking=False writes it in the background when async_save is on. With
         storage set, the file is then uploaded; a blocking save also waits for the upload
         (up to upload_timeout seconds) and says whether it succeeded."""
-        extra = {"shuffle_seed": self._shuffle_seed} if self._shuffle_seed is not None else None
+        if self._batcher.failed:
+            raise RuntimeError(
+                "not saving: backward_batch() failed because one sample did not fit in GPU "
+                "memory, so this point in the epoch was never trained. The last checkpoint is "
+                "from the last complete step; run the same code again to resume from it."
+            )
+        extra = {}
+        if self._shuffle_seed is not None:
+            extra["shuffle_seed"] = self._shuffle_seed
+        micro = self._batcher.to_extra()
+        if micro is not None:
+            extra["micro_batch"] = micro
         return self._session.save(
             self.state,
             self.model,
             self.optimizer,
             self.scheduler,
             self.scaler,
-            extra=extra,
+            extra=extra or None,
             blocking=blocking,
         )
 
@@ -453,6 +556,9 @@ class Run:
             f"  checkpoints     : {self._saves} saved to {self.ckpt.directory}",
             f"  ended because   : {self._stop_reason or 'loop not finished'}",
         ]
+        micro_line = self._batcher.report_line()
+        if micro_line:
+            lines.append(micro_line)
         lines += self._session.report_lines()
         prof = self.profiler
         util = self._gpu.average
@@ -464,7 +570,10 @@ class Run:
         ]
         if self.hw.device == "cuda":
             lines.append(f"  GPU session used: {mins:.1f} min")
-        lines.append(f"  optimizations   : {', '.join(self.optimizations)}")
+        applied = list(self.optimizations)
+        if self._batcher.last_split is not None:
+            applied.append(f"micro-batches of {self._batcher.last_split[2]}")
+        lines.append(f"  optimizations   : {', '.join(applied)}")
         advice = (
             tips(
                 prof.data_wait_pct,
