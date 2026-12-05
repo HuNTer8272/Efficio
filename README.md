@@ -332,11 +332,13 @@ Building the cache took about 36 s on cold files (139 images/s); later runs reus
 - PyTorch 2.0 or newer, Python 3.10 or newer
 - Google Colab and Kaggle notebooks
 - A local NVIDIA GPU, or CPU (for development and testing)
+- Optional: the Hugging Face Trainer (`pip install "efficio[hf]"`, transformers 4.57 or newer) and PyTorch Lightning (`pip install "efficio[lightning]"`, lightning 2.5 or newer)
 
 ## Known limitations
 
 - **PyTorch only.** TensorFlow/Keras support is planned.
-- **Single GPU.** On Kaggle's 2x T4 machines, Efficio trains on one GPU.
+- **Single GPU.** On Kaggle's 2x T4 machines, `Run` trains on one GPU.
+- **Framework callbacks run in one process.** Multi-process training (`torchrun`, Lightning `strategy="ddp"`) raises an error.
 - **GPULoader** needs a dataset with `.data` and `.targets` (`from_torchvision`), or tensors passed to `GPULoader.from_tensors`.
 - **Windows and macOS:** Efficio doesn't add DataLoader workers automatically there, because worker processes need a picklable dataset and an `if __name__ == "__main__":` guard. Set `num_workers` yourself to use them.
 
