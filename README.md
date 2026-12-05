@@ -62,6 +62,7 @@ Free GPUs on Colab and Kaggle have strict time limits, and much of that time is 
 - **Resume on another machine or platform:** start on Kaggle and continue on Colab. The latest checkpoint is downloaded and its sha256 checked. Verified from Kaggle (2x T4) to Colab (T4). Available since 0.2.0.
 - **Auto-shutdown on Colab** (`Run(shutdown_when_done=True)`): releases the runtime after the final checkpoint is confirmed in storage. Verified on Colab T4. Available since 0.2.0.
 - Resume quality of the checkpoint modes was checked on the T4 against a noise baseline (an exact resume with tiny weight noise); see [Checkpoint options](#checkpoint-options).
+- **Hugging Face Trainer and PyTorch Lightning callbacks** (`efficio.adapters`): the time budget, checkpoints and resume for code that trains with `Trainer.train()` or `Trainer.fit()`. Verified on Colab T4 (fp16): a budget stop in the middle of an epoch and the resume, for both. Storage, the light and smallest modes and Kaggle's 2x T4 are covered by CPU tests only or not yet with the callbacks. See [Hugging Face Trainer and PyTorch Lightning](#hugging-face-trainer-and-pytorch-lightning). Available since 0.3.0.
 
 ### Visibility
 
@@ -73,7 +74,6 @@ Free GPUs on Colab and Kaggle have strict time limits, and much of that time is 
 These work and are covered by CPU tests, but haven't been confirmed on a GPU yet:
 
 - **Same data order after a resume with a shuffled DataLoader** (per-epoch seeded shuffle).
-- **Hugging Face Trainer and PyTorch Lightning callbacks** (`efficio.adapters`): time budget, checkpoint modes, storage and resume for code that trains with `Trainer.train()` or `Trainer.fit()`. See [Hugging Face Trainer and PyTorch Lightning](#hugging-face-trainer-and-pytorch-lightning).
 
 The large-image features (ImageCache, CachedImageDataset, GPU augmentation through `gpu_transform`, `evaluate_mode`) have been verified on Kaggle (Tesla T4) but not yet on Colab.
 
@@ -243,7 +243,7 @@ Checkpoints are loaded with Python's pickle, as `torch.load` does. Only resume f
 
 ### Hugging Face Trainer and PyTorch Lightning
 
-If a framework runs your training loop, add Efficio as a callback instead of using `Run`. You get the time budget, checkpoint modes, trainable-only checkpoints, storage and resume. Precision, gradient accumulation and data loading stay the framework's settings. Needs GPU verification (see above).
+If a framework runs your training loop, add Efficio as a callback instead of using `Run`. You get the time budget, checkpoint modes, trainable-only checkpoints, storage and resume. Precision, gradient accumulation and data loading stay the framework's settings.
 
 ```python
 # pip install "efficio[hf]"
@@ -281,8 +281,9 @@ efficio_cb.report()
 - **Turn off the framework's own checkpoints** (`save_strategy="no"`, `enable_checkpointing=False`). Otherwise there are two sets of checkpoints on the disk. Efficio warns if they are on.
 - **Resume:** with transformers 5, a run resumed mid-epoch continues exactly where it stopped (same data order, dropout and optimizer state as an unbroken run, in CPU tests). transformers 4.x resumes at the right step, but its own resume isn't bit-identical, with or without Efficio. With Lightning that holds for a stop at the end of an epoch; a mid-epoch resume continues the step count, but Lightning itself doesn't promise the same data order there.
 - **On a shutdown signal (SIGTERM)**, Lightning raises `SIGTERMException` from `fit()` after Efficio has saved.
+- **Checked on a Colab T4** (`benchmarks/verify_adapters.py`, fp16, single runs, 12/12 checks): both stopped at step 193 of 384 and finished at step 384 after resuming. Final loss gap to an uninterrupted run: 0.0000 with the Hugging Face Trainer, 0.0050 with Lightning (limit 0.05).
 - **Versions:** tested with transformers 4.57 and 5.26, and Lightning 2.5 and 2.6 (`lightning.pytorch`; the older `pytorch_lightning` package isn't supported yet).
-- **One process only.** DataParallel on Kaggle's 2x T4 is fine; multi-process training (`torchrun`, `strategy="ddp"`) is refused for now.
+- **One process only.** One process using DataParallel (as on Kaggle's 2x T4) is allowed, but the callbacks haven't been checked there yet; multi-process training (`torchrun`, `strategy="ddp"`) is refused for now.
 
 ## Results
 
@@ -332,11 +333,13 @@ Building the cache took about 36 s on cold files (139 images/s); later runs reus
 - PyTorch 2.0 or newer, Python 3.10 or newer
 - Google Colab and Kaggle notebooks
 - A local NVIDIA GPU, or CPU (for development and testing)
+- Optional: the Hugging Face Trainer (`pip install "efficio[hf]"`, transformers 4.57 or newer) and PyTorch Lightning (`pip install "efficio[lightning]"`, lightning 2.5 or newer)
 
 ## Known limitations
 
 - **PyTorch only.** TensorFlow/Keras support is planned.
-- **Single GPU.** On Kaggle's 2x T4 machines, Efficio trains on one GPU.
+- **Single GPU.** On Kaggle's 2x T4 machines, `Run` trains on one GPU.
+- **Framework callbacks run in one process.** Multi-process training (`torchrun`, Lightning `strategy="ddp"`) raises an error.
 - **GPULoader** needs a dataset with `.data` and `.targets` (`from_torchvision`), or tensors passed to `GPULoader.from_tensors`.
 - **Windows and macOS:** Efficio doesn't add DataLoader workers automatically there, because worker processes need a picklable dataset and an `if __name__ == "__main__":` guard. Set `num_workers` yourself to use them.
 
@@ -350,7 +353,7 @@ Building the cache took about 36 s on cold files (139 images/s); later runs reus
 
 **0.3.0 (this release)**
 
-- Hugging Face Trainer and PyTorch Lightning callbacks (`efficio.adapters`); needs GPU verification
+- Hugging Face Trainer and PyTorch Lightning callbacks (`efficio.adapters`)
 - A fix for namedtuple batches in `run.loop()`
 
 **0.3.x (next, one feature per release)**

@@ -4,7 +4,7 @@ All notable changes to Efficio are listed here. The format follows [Keep a Chang
 
 ## [0.3.0] - 2026-12-05
 
-Efficio for the Hugging Face Trainer and PyTorch Lightning: callbacks that bring the time budget, checkpoint modes, storage and resume to code that trains with `Trainer.train()` or `Trainer.fit()`, plus a fix for namedtuple batches. The callbacks are covered by CPU tests and still need GPU verification.
+Efficio for the Hugging Face Trainer and PyTorch Lightning: callbacks that bring the time budget, checkpoint modes, storage and resume to code that trains with `Trainer.train()` or `Trainer.fit()`, plus a fix for namedtuple batches. Both were checked on a Colab T4: a budget stop in the middle of an epoch and the resume.
 
 ### Added
 
@@ -14,7 +14,7 @@ Efficio for the Hugging Face Trainer and PyTorch Lightning: callbacks that bring
   - The Hugging Face Trainer restores one CUDA random state; Efficio writes the first GPU's, so a checkpoint from Kaggle's 2x T4 resumes on a 1-GPU Colab.
   - Multi-process training (`torchrun`, Lightning `strategy="ddp"`) raises an error for now.
   - Needs transformers 4.57 or newer, or lightning 2.5 or newer (`lightning.pytorch`). With transformers 5, a mid-epoch resume is bit-identical to an unbroken run in CPU tests; transformers 4.x's own resume is not.
-  - Covered by CPU tests (transformers 4.57 and 5.26, lightning 2.5 and 2.6); not yet verified on a GPU.
+  - Covered by CPU tests (transformers 4.57 and 5.26, lightning 2.5 and 2.6), and checked on a Colab T4 with fp16 (budget stop mid-epoch and resume, `benchmarks/verify_adapters.py`). Not yet checked on a GPU: storage, the light and smallest modes with the callbacks, and Kaggle's 2x T4.
 
 ### Fixed
 
