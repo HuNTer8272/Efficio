@@ -283,7 +283,7 @@ efficio_cb.report()
 - **On a shutdown signal (SIGTERM)**, Lightning raises `SIGTERMException` from `fit()` after Efficio has saved.
 - **Checked on a Colab T4** (`benchmarks/verify_adapters.py`, fp16, single runs, 12/12 checks): both stopped at step 193 of 384 and finished at step 384 after resuming. Final loss gap to an uninterrupted run: 0.0000 with the Hugging Face Trainer, 0.0050 with Lightning (limit 0.05).
 - **Versions:** tested with transformers 4.57 and 5.26, and Lightning 2.5 and 2.6 (`lightning.pytorch`; the older `pytorch_lightning` package isn't supported yet).
-- **One process only.** DataParallel on Kaggle's 2x T4 is fine; multi-process training (`torchrun`, `strategy="ddp"`) is refused for now.
+- **One process only.** One process using DataParallel (as on Kaggle's 2x T4) is allowed, but the callbacks haven't been checked there yet; multi-process training (`torchrun`, `strategy="ddp"`) is refused for now.
 
 ## Results
 
