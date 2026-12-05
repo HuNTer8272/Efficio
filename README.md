@@ -344,19 +344,17 @@ Building the cache took about 36 s on cold files (139 images/s); later runs reus
 
 **Shipped**
 
+- **0.2.1:** CI on Ubuntu, Windows and macOS, pre-commit with ruff, a [troubleshooting guide](https://github.com/HuNTer8272/Efficio/blob/main/docs/TROUBLESHOOTING.md) and an updated quick-start notebook.
 - **0.2.0:** checkpoints that resume across platforms, in three modes (exact, light, smallest); checkpoint storage on the Hugging Face Hub and Google Drive; Colab auto-shutdown once the final checkpoint is stored.
 - **0.1.0:** budget-based stopping, exact resume, mixed precision, DataLoader tuning, GPULoader, ImageCache and the end-of-run report. See the [changelog](https://github.com/HuNTer8272/Efficio/blob/main/CHANGELOG.md) for details.
 
-**0.2.1 (this release)**
+**0.3.0 (this release)**
 
-- CI on Ubuntu, Windows and macOS
-- Pre-commit with ruff
-- A [troubleshooting guide](https://github.com/HuNTer8272/Efficio/blob/main/docs/TROUBLESHOOTING.md)
-- An updated quick-start notebook
+- Hugging Face Trainer and PyTorch Lightning callbacks (`efficio.adapters`); needs GPU verification
+- A fix for namedtuple batches in `run.loop()`
 
 **0.3.x (next, one feature per release)**
 
-- **0.3.0:** Hugging Face Trainer and PyTorch Lightning callbacks
 - **0.3.1:** out-of-memory recovery with automatic batch size adjustment
 - **0.3.2:** LoRA/PEFT adapter checkpoints
 - **0.3.3:** Kaggle 2x T4 DDP support
