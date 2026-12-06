@@ -4,6 +4,7 @@
 [![PyPI downloads](https://img.shields.io/pypi/dm/efficio)](https://pypi.org/project/efficio/)
 [![Python versions](https://img.shields.io/pypi/pyversions/efficio)](https://pypi.org/project/efficio/)
 [![CI](https://img.shields.io/github/actions/workflow/status/HuNTer8272/Efficio/ci.yml?branch=main&label=CI)](https://github.com/HuNTer8272/Efficio/actions/workflows/ci.yml)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/HuNTer8272/Efficio/blob/main/examples/colab_quickstart.ipynb)
 
 **Get more training out of every GPU hour on Colab, Kaggle and your own GPU.** Efficio is a small PyTorch library that picks the right mixed precision, keeps the GPU fed with data, stops cleanly before your time runs out and resumes exactly where it stopped.
 
@@ -27,7 +28,7 @@ for x, y in run.loop(train_loader, epochs=20):        # batches arrive on the GP
 run.report()                                          # time split, GPU use and tips
 ```
 
-Run the same cell again after a disconnect or in a new session and training continues from the last checkpoint. A complete CIFAR-10 example is in the [Colab quick-start notebook](https://github.com/HuNTer8272/Efficio/blob/main/examples/colab_quickstart.ipynb). If something goes wrong, see [Troubleshooting](https://github.com/HuNTer8272/Efficio/blob/main/docs/TROUBLESHOOTING.md).
+Run the same cell again after a disconnect or in a new session and training continues from the last checkpoint. A complete CIFAR-10 example opens in one click: [open the quick-start notebook in Colab](https://colab.research.google.com/github/HuNTer8272/Efficio/blob/main/examples/colab_quickstart.ipynb) (pick a T4 GPU runtime), or use the [Kaggle version](https://github.com/HuNTer8272/Efficio/blob/main/examples/kaggle_quickstart.ipynb) (import it into a Kaggle notebook, GPU on, Internet on). If something goes wrong, see [Troubleshooting](https://github.com/HuNTer8272/Efficio/blob/main/docs/TROUBLESHOOTING.md).
 
 ## What it does for you
 

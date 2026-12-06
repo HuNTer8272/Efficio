@@ -2,6 +2,12 @@
 
 All notable changes to Efficio are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `examples/kaggle_quickstart.ipynb`, the Colab quick-start adapted for Kaggle (one GPU, `/kaggle/working` paths), and an "Open in Colab" badge at the top of the README.
+
 ## [0.3.0] - 2026-12-05
 
 Efficio for the Hugging Face Trainer and PyTorch Lightning: callbacks that bring the time budget, checkpoint modes, storage and resume to code that trains with `Trainer.train()` or `Trainer.fit()`, plus a fix for namedtuple batches. Both were checked on a Colab T4: a budget stop in the middle of an epoch and the resume.
