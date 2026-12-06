@@ -4,6 +4,9 @@
 [![PyPI downloads](https://img.shields.io/pypi/dm/efficio)](https://pypi.org/project/efficio/)
 [![Python versions](https://img.shields.io/pypi/pyversions/efficio)](https://pypi.org/project/efficio/)
 [![CI](https://img.shields.io/github/actions/workflow/status/HuNTer8272/Efficio/ci.yml?branch=main&label=CI)](https://github.com/HuNTer8272/Efficio/actions/workflows/ci.yml)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/HuNTer8272/Efficio/blob/main/examples/colab_quickstart.ipynb)
+<!-- TODO: replace REPLACE_ME with the published Kaggle notebook URL -->
+[![Open In Kaggle](https://img.shields.io/badge/Kaggle-Open%20Notebook-20BEFF?logo=kaggle)](https://www.kaggle.com/code/REPLACE_ME)
 
 **Get more training out of every GPU hour on Colab, Kaggle and your own GPU.** Efficio is a small PyTorch library that picks the right mixed precision, keeps the GPU fed with data, stops cleanly before your time runs out and resumes exactly where it stopped.
 
