@@ -2,7 +2,9 @@
 
 All notable changes to Efficio are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.1] - 2026-12-08
+
+Training goes on when a batch doesn't fit in GPU memory (`run.backward_batch`), plus two fixes for the Hugging Face Trainer and Lightning callbacks.
 
 ### Added
 
@@ -137,6 +139,8 @@ First public release.
 - On Windows and macOS, DataLoader workers are not added automatically.
 - Planned features (light checkpoints, Hub and Drive storage, automatic batch size, pre-flight check, budget planner, auto-shutdown, multi-GPU, notifications, framework adapters) are not included; their modules raise `NotImplementedError`.
 
+[0.3.1]: https://github.com/HuNTer8272/Efficio/releases/tag/v0.3.1
+[0.3.0]: https://github.com/HuNTer8272/Efficio/releases/tag/v0.3.0
 [0.2.1]: https://github.com/HuNTer8272/Efficio/releases/tag/v0.2.1
 [0.2.0]: https://github.com/HuNTer8272/Efficio/releases/tag/v0.2.0
 [0.1.1]: https://github.com/HuNTer8272/Efficio/releases/tag/v0.1.1
