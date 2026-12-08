@@ -4,7 +4,7 @@ unsplit run, and a budget stop and resume that starts at the saved micro-batch s
 PASS or FAIL per check. Needs a CUDA GPU.
 
     python benchmarks/verify_oom_recovery.py
-    python benchmarks/verify_oom_recovery.py --batch-size 2048 --hidden 4096   # smaller GPU
+    python benchmarks/verify_oom_recovery.py --batch-size 8192                 # smaller GPU
 
 torch.cuda.set_per_process_memory_fraction() makes PyTorch raise a real
 torch.cuda.OutOfMemoryError above the limit, which also imitates a GPU with less memory.
@@ -47,17 +47,24 @@ def _model(dim, hidden):
 
 
 def _peak_reserved(model, x, y, precision):
-    """Peak reserved memory of one plain forward and backward pass (no Efficio)."""
+    """Peak reserved memory of one plain forward and backward pass (no Efficio), with the
+    gradients already allocated, as they are while later micro-batches run. Call it with
+    everything on the GPU that training will also hold there (the whole batch)."""
+    dtype = {"fp16": torch.float16, "bf16": torch.bfloat16}.get(precision)
+
+    def one_pass():
+        with torch.autocast("cuda", dtype=dtype or torch.float32, enabled=dtype is not None):
+            loss = nn.functional.cross_entropy(model(x), y)
+        loss.backward()
+
+    one_pass()  # allocates the gradients
     gc.collect()
     torch.cuda.empty_cache()
     torch.cuda.reset_peak_memory_stats()
-    dtype = {"fp16": torch.float16, "bf16": torch.bfloat16}.get(precision)
-    with torch.autocast("cuda", dtype=dtype or torch.float32, enabled=dtype is not None):
-        loss = nn.functional.cross_entropy(model(x), y)
-    loss.backward()
+    one_pass()
+    peak = torch.cuda.max_memory_reserved()
     model.zero_grad(set_to_none=True)
-    del loss
-    return torch.cuda.max_memory_reserved()
+    return peak
 
 
 def _set_limit(limit_bytes):
@@ -80,6 +87,15 @@ def _limit_between(model, x, y, precision):
 
 def _new_run(folder, **kw):
     return efficio.Run(checkpoint_dir=folder, verbose=False, optimize_data=False, **kw)
+
+
+def _split_by_hand(args, x, y, size):
+    """The gradient of the same micro-batches added up in plain PyTorch (no Efficio), fp32."""
+    model = _model(args.dim, args.hidden).cuda()
+    for s in range(0, len(x), size):
+        xs, ys = x[s : s + size], y[s : s + size]
+        (nn.functional.cross_entropy(model(xs), ys) * (len(xs) / len(x))).backward()
+    return torch.cat([p.grad.flatten() for p in model.parameters()]).cpu()
 
 
 def check_recovery(args, folder):
@@ -108,6 +124,8 @@ def check_recovery(args, folder):
     def loss_fn(b):
         return nn.functional.cross_entropy(model(b[0]), b[1])
 
+    gc.collect()
+    before = torch.cuda.memory_allocated()  # model and batch on the GPU, no gradients
     _set_limit(limit)
     try:
         start = time.perf_counter()
@@ -115,9 +133,8 @@ def check_recovery(args, folder):
         torch.cuda.synchronize()
         recovered_s = time.perf_counter() - start
         grad = torch.cat([p.grad.flatten() for p in model.parameters()]).cpu()
-        weights_and_grads = 2 * sum(p.numel() * p.element_size() for p in model.parameters())
-        extra = torch.cuda.memory_allocated() - weights_and_grads - x.nbytes - y.nbytes
         model.zero_grad(set_to_none=True)
+        extra = torch.cuda.memory_allocated() - before
         start = time.perf_counter()
         run.backward_batch((x, y), loss_fn, "mean")  # the same batch at the size found
         torch.cuda.synchronize()
@@ -126,10 +143,17 @@ def check_recovery(args, folder):
         _no_limit()
     b = run._batcher
     results["a real out-of-memory error was recovered"] = b.retries >= 1 and b.size < len(x)
-    rel = ((grad - ref_grad).norm() / ref_grad.norm()).item()
-    results[f"gradients match the whole batch (relative error {rel:.1e})"] = rel < 1e-4
-    results[f"the failed attempt's memory was freed ({extra / MB:.1f} MB left over)"] = (
-        extra < 16 * MB
+    manual = _split_by_hand(args, x, y, b.size or len(x))
+    rel = ((grad - manual).norm() / manual.norm()).item()
+    results[f"gradients match the same split done by hand (relative error {rel:.1e})"] = rel < 1e-5
+    rounding = ((manual - ref_grad).norm() / ref_grad.norm()).item()
+    whole_rel = ((grad - ref_grad).norm() / ref_grad.norm()).item()
+    results[
+        f"gradients match the whole batch (relative error {whole_rel:.1e}; "
+        f"plain PyTorch split: {rounding:.1e})"
+    ] = whole_rel < max(1e-4, 2 * rounding)
+    results[f"the failed attempts' memory was freed ({extra / MB:.1f} MB more than before)"] = (
+        extra < 4 * MB
     )
     print(
         f"[verify] batch {len(x)}: {b.retries} retries to {b.size} samples per pass; "
@@ -176,9 +200,9 @@ def check_training(args, folder):
             if name == "split":  # a tighter limit, so the size found must be halved again
                 size = run._batcher.size or args.batch_size
                 _no_limit()
-                xs, ys = x[:size].cuda(), y[:size].cuda()
-                tighter, _, _ = _limit_between(model, xs, ys, run.hw.precision)
-                del xs, ys
+                xb, yb = x[: args.batch_size].cuda(), y[: args.batch_size].cuda()
+                tighter, _, _ = _limit_between(model, xb[:size], yb[:size], run.hw.precision)
+                del xb, yb
                 _set_limit(tighter)
             losses += _train(run, model, opt, x, y, args.steps, args.batch_size, _loss_fn_of)
         finally:
@@ -239,9 +263,9 @@ def check_budget_resume(args, folder):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--batch-size", type=int, default=4096)
-    parser.add_argument("--dim", type=int, default=1024)
-    parser.add_argument("--hidden", type=int, default=4096)
+    parser.add_argument("--batch-size", type=int, default=16384)
+    parser.add_argument("--dim", type=int, default=256)
+    parser.add_argument("--hidden", type=int, default=2048)
     parser.add_argument("--steps", type=int, default=40)
     parser.add_argument("--checkpoint-dir", help="keep checkpoints here (default: a temp dir)")
     args = parser.parse_args()
