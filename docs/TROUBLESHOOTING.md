@@ -109,7 +109,7 @@ The budget stop with the callbacks is approximate: Efficio checks the budget aft
 
 **Symptom:** `torch.cuda.OutOfMemoryError` (or a CPU out-of-memory crash).
 
-**Cause:** The batch, model or activations don't fit in memory. `run.backward()` doesn't handle this. Since 0.3.1, `run.backward_batch(batch, loss_fn, loss_reduction)` does: it splits a batch that doesn't fit into micro-batches and does it again, and the optimizer still sees the whole batch (see [Out-of-memory recovery](../README.md#out-of-memory-recovery)). It needs GPU verification. The callbacks for the Hugging Face Trainer and Lightning don't have it, because the framework runs the forward pass.
+**Cause:** The batch, model or activations don't fit in memory. `run.backward()` doesn't handle this. Since 0.3.1, `run.backward_batch(batch, loss_fn, loss_reduction)` does: it splits a batch that doesn't fit into micro-batches and does it again, and the optimizer still sees the whole batch (see [Out-of-memory recovery](usage.md#out-of-memory-recovery)). The callbacks for the Hugging Face Trainer and Lightning don't have it, because the framework runs the forward pass.
 
 **Messages from `backward_batch`:**
 - `WARNING: out of GPU memory. Batch of 64 now runs as 2 micro-batches of 32`: recovered; nothing to do. The size is kept for later batches.

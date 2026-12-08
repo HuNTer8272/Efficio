@@ -1,6 +1,6 @@
 # Design: out-of-memory recovery with automatic micro-batch size
 
-Status: **implemented for 0.3.1, needs GPU verification** (`efficio/speed/batch_size.py`,
+Status: **implemented for 0.3.1, checked on a Colab T4** (`efficio/speed/batch_size.py`,
 `Run.backward_batch`, `benchmarks/verify_oom_recovery.py`). The open questions were not answered
 before implementation; the implementation follows each question's proposal, listed in
 "Decisions taken in the implementation" at the end, and can change after review.

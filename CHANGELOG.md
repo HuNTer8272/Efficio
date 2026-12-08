@@ -13,7 +13,7 @@ All notable changes to Efficio are listed here. The format follows [Keep a Chang
   - Batches of tensors, dicts, tuples, lists and namedtuples are split automatically; `split_fn=` handles anything else. An unsplittable batch raises an error that names the position, only when a split is needed.
   - If the smallest micro-batch still doesn't fit, it raises `torch.cuda.OutOfMemoryError` with the GPU's free memory, and `run.save()` refuses afterwards, so no checkpoint marks the failed batch as trained.
   - The report shows the split (`micro-batches : batch 64 split into 4 x 16 (2 out-of-memory retries)`).
-  - Code that uses `run.backward()` behaves as before. Covered by CPU tests with a simulated out-of-memory error; `benchmarks/verify_oom_recovery.py` checks it on a GPU and has not been run yet.
+  - Code that uses `run.backward()` behaves as before. Covered by CPU tests with a simulated out-of-memory error; Checked on a Colab T4 with real out-of-memory errors (`benchmarks/verify_oom_recovery.py`, 10/10 checks); BatchNorm models and gradient accumulation are covered by CPU tests only.
 
 ### Fixed
 
