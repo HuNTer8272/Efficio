@@ -58,6 +58,33 @@ with run.evaluate_mode():  # eval mode, no gradients, mixed precision
     val_loss = loss_fn(model(x_val), y_val)
 ```
 
+## Out-of-memory recovery
+
+New in 0.3.1, checked on a Colab T4 (see below). Use `run.backward_batch` instead of `run.autocast()` plus `run.backward()`:
+
+```python
+def loss_fn(batch):
+    x, y = batch
+    return torch.nn.functional.cross_entropy(model(x), y)  # a mean over the samples
+
+
+for batch in run.loop(train_loader, epochs=20):
+    loss = run.backward_batch(batch, loss_fn, loss_reduction="mean")
+    run.clip_grad_norm(1.0)  # optional, as before
+    run.step()
+```
+
+On `torch.cuda.OutOfMemoryError`, Efficio throws away that attempt (its gradients, BatchNorm statistics and random draws), halves the micro-batch size and does the same batch again in pieces whose gradients add up to the whole batch's. Gradients of earlier accumulation batches are kept. Later batches start at the smaller size, and a resume on a GPU with the same or less memory starts there too. `Run(micro_batch_size=16)` sets a size from the start.
+
+- **`loss_reduction` is required:** `"mean"` for a mean over the samples, `"sum"` for a sum, or a function that counts what the loss averages over, such as non-padding tokens: `lambda b: (b["labels"] != -100).sum()`. A wrong value gives wrong gradients, and Efficio can't detect it.
+- **`loss_fn` may run more than once** for the same batch, so don't update metrics inside it. Use the loss that `backward_batch` returns.
+- **Don't use it for losses that compare samples within the batch** (contrastive losses such as CLIP or SimCLR, triplet mining, Dice or F1 computed over the whole batch). Use `run.backward()` for those.
+- **BatchNorm** in training mode normalizes each micro-batch with its own statistics, which changes training slightly; Efficio warns and never goes below 2 samples per micro-batch. GroupNorm and LayerNorm aren't affected.
+- **Batches it can split:** tensors (along dimension 0), dicts, tuples, lists and namedtuples of them, `None` and 0-dim tensors. For anything else, or a tensor shared by all samples whose length happens to equal the batch size, pass `split_fn=lambda batch, start, end: ...`.
+- **Not covered:** out-of-memory errors when moving the model or a batch to the GPU, in `optimizer.step()`, validation or checkpoint saves. If even the smallest micro-batch doesn't fit, it raises; run the same code again to resume from the last checkpoint.
+
+**Checked on a Colab T4** (`benchmarks/verify_oom_recovery.py`, fp16 hardware, single run, 10/10 checks, with real out-of-memory errors forced by a memory limit): a batch of 16,384 recovered with one retry at 8,192; its gradients were identical to the same split done by hand and within 2.7e-07 (relative) of the whole batch's; no memory was left over from the failed attempt; two recoveries in one training run ended with the same final loss as an unsplit run (gap 0.0000); and a budget stop resumed at the saved size without a new retry. Splitting changes floating-point rounding: with a larger model and 16 pieces of 256, the gradients differed from the whole batch's by 4.8e-04 (relative), exactly as the same split in plain PyTorch did. BatchNorm models and gradient accumulation are covered by CPU tests only.
+
 ## Checkpoint options
 
 ```python
@@ -200,7 +227,7 @@ efficio_cb.report()
 
 - **Always call `resume_from(...)`**, also on a fresh start. That's where Efficio picks the checkpoint to resume from (this machine's, or a newer one in storage) and checks the storage. It returns `None` when there is nothing to resume.
 - **The callbacks take `Run`'s checkpoint arguments:** `budget`, `checkpoint_dir`, `save_every_minutes`, `resume`, `checkpoint_mode`, `save_trainable_only`, `async_save`, `storage`, `keep_remote`, `overwrite_storage`, `upload_timeout`, `shutdown_when_done` and `verbose`.
-- **The stop time is approximate.** Efficio can only check the budget after an optimizer step and ask the framework to stop. Work the framework does after that (an evaluation, `load_best_model_at_end`) isn't covered, so raise the safety margin if you evaluate rarely but for a long time. The saved state itself is exact.
+- **The stop time is approximate.** Efficio can only check the budget after an optimizer step and ask the framework to stop. Work the framework does after that (an evaluation, `load_best_model_at_end`) isn't covered. If you evaluate rarely but for a long time, raise the safety margin (default 10 minutes) from 0.3.1 on: `efficio_cb.budget.safety_margin_seconds = 1200`. The saved state itself is exact.
 - **Turn off the framework's own checkpoints** (`save_strategy="no"`, `enable_checkpointing=False`). Otherwise there are two sets of checkpoints on the disk. Efficio warns if they are on.
 - **Resume:** with transformers 5, a run resumed mid-epoch continues exactly where it stopped (same data order, dropout and optimizer state as an unbroken run, in CPU tests). transformers 4.x resumes at the right step, but its own resume isn't bit-identical, with or without Efficio. With Lightning that holds for a stop at the end of an epoch; a mid-epoch resume continues the step count, but Lightning itself doesn't promise the same data order there.
 - **On a shutdown signal (SIGTERM)**, Lightning raises `SIGTERMException` from `fit()` after Efficio has saved.

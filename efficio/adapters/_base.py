@@ -101,6 +101,12 @@ class AdapterBase:
         return self.session.remote
 
     @property
+    def budget(self):
+        """The time Budget, as run.budget. Its safety_margin_seconds (default 600) is how
+        long before the end training stops and saves."""
+        return self.session.budget
+
+    @property
     def should_stop(self):
         """True when training stopped early (time budget or shutdown signal)."""
         return self.session.should_stop

@@ -2,6 +2,26 @@
 
 All notable changes to Efficio are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-08
+
+Training goes on when a batch doesn't fit in GPU memory (`run.backward_batch`), plus two fixes for the Hugging Face Trainer and Lightning callbacks.
+
+### Added
+
+- Out-of-memory recovery: `run.backward_batch(batch, loss_fn, loss_reduction)` replaces `run.autocast()` plus `run.backward()`. On `torch.cuda.OutOfMemoryError` it throws away the failed attempt (gradients, BatchNorm running statistics, random states), halves the micro-batch size and does the same batch again in micro-batches whose gradients add up to the whole batch's. The optimizer still sees the whole batch; gradients of earlier accumulation batches are kept.
+  - `loss_reduction` is required: `"mean"`, `"sum"`, or a function counting what the loss is a mean over (for example non-padding tokens).
+  - The size found is kept for later batches and saved in checkpoints; a resume on a GPU with the same or less memory starts at it. `Run(micro_batch_size=...)` sets a maximum from the start.
+  - Pieces differ in size by at most one sample. With BatchNorm in training mode Efficio warns once and never goes below 2 samples per pass.
+  - Batches of tensors, dicts, tuples, lists and namedtuples are split automatically; `split_fn=` handles anything else. An unsplittable batch raises an error that names the position, only when a split is needed.
+  - If the smallest micro-batch still doesn't fit, it raises `torch.cuda.OutOfMemoryError` with the GPU's free memory, and `run.save()` refuses afterwards, so no checkpoint marks the failed batch as trained.
+  - The report shows the split (`micro-batches : batch 64 split into 4 x 16 (2 out-of-memory retries)`).
+  - Code that uses `run.backward()` behaves as before. Covered by CPU tests with a simulated out-of-memory error; Checked on a Colab T4 with real out-of-memory errors (`benchmarks/verify_oom_recovery.py`, 10/10 checks); BatchNorm models and gradient accumulation are covered by CPU tests only.
+
+### Fixed
+
+- `HFTrainerCallback` and `LightningCallback` now have a `budget` attribute, as `Run` does, so the safety margin can be raised (`efficio_cb.budget.safety_margin_seconds = 1200`). The 0.3.0 README advised raising it, but there was no way to.
+- `HFTrainerCallback`: calling `trainer.train()` again after an earlier call raised an error no longer leaves Efficio's shutdown-signal handler installed for good. Before, a later SIGTERM only set a flag nobody read, so it no longer stopped the process.
+
 ## [0.3.0] - 2026-12-05
 
 Efficio for the Hugging Face Trainer and PyTorch Lightning: callbacks that bring the time budget, checkpoint modes, storage and resume to code that trains with `Trainer.train()` or `Trainer.fit()`, plus a fix for namedtuple batches. Both were checked on a Colab T4: a budget stop in the middle of an epoch and the resume.
@@ -119,6 +139,8 @@ First public release.
 - On Windows and macOS, DataLoader workers are not added automatically.
 - Planned features (light checkpoints, Hub and Drive storage, automatic batch size, pre-flight check, budget planner, auto-shutdown, multi-GPU, notifications, framework adapters) are not included; their modules raise `NotImplementedError`.
 
+[0.3.1]: https://github.com/HuNTer8272/Efficio/releases/tag/v0.3.1
+[0.3.0]: https://github.com/HuNTer8272/Efficio/releases/tag/v0.3.0
 [0.2.1]: https://github.com/HuNTer8272/Efficio/releases/tag/v0.2.1
 [0.2.0]: https://github.com/HuNTer8272/Efficio/releases/tag/v0.2.0
 [0.1.1]: https://github.com/HuNTer8272/Efficio/releases/tag/v0.1.1

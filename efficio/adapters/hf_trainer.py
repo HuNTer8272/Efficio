@@ -100,7 +100,12 @@ class HFTrainerCallback(AdapterBase, TrainerCallback):
         self._require_prepared("efficio_cb.resume_from(trainer)")
         self._check_settings(args)  # again, for a callback added after Trainer(...)
         self._training_started(unwrap_model(model), unwrap_optimizer(optimizer))
-        self._old_handler = self.session.install_signal_handler()
+        # The Trainer has no exception hook: if an earlier train() raised, on_train_end never
+        # ran and our handler is still installed. Keep the handler from before that call, so
+        # the one put back at the end is not ours (SIGTERM would then be ignored for good).
+        previous = self.session.install_signal_handler()
+        if self._old_handler is None:
+            self._old_handler = previous
         if self.session.stop_reason == "finished":  # an earlier train() ended; train again
             self.session.stop_reason = None
 

@@ -54,6 +54,7 @@ Setup, caveats and the other runs are in the [full results](https://github.com/H
 ## Main features
 
 - **Faster training:** GPU-aware mixed precision, DataLoader tuning, `channels_last`, `GPULoader` for small datasets, `ImageCache` and GPU augmentation for large image sets.
+- **Out-of-memory recovery:** `run.backward_batch(...)` splits a batch that doesn't fit and retries it; the optimizer still sees the whole batch.
 - **A time budget:** `Run(budget="2h")` saves and stops before the time runs out. A shutdown signal also triggers a save.
 - **Exact resume:** model, optimizer, scheduler, gradient scaler, random states and the position in the epoch, written atomically.
 - **Smaller checkpoints:** `"light"` and `"smallest"` modes (about 2x and 3x smaller), and trainable-only checkpoints for frozen backbones.
@@ -81,8 +82,8 @@ Every feature, with what has been verified on a GPU and what has not, is in the 
 
 ## Roadmap
 
-- **Released:** 0.3.0 (Hugging Face Trainer and Lightning callbacks), 0.2.x (cross-platform resume, checkpoint modes, storage, Colab auto-shutdown), 0.1.0 (budget stop, exact resume, mixed precision, GPULoader, ImageCache, report). See the [changelog](https://github.com/HuNTer8272/Efficio/blob/main/CHANGELOG.md).
-- **Next, one feature per release:** 0.3.1 out-of-memory recovery with automatic batch size adjustment, 0.3.2 LoRA/PEFT adapter checkpoints, 0.3.3 Kaggle 2x T4 DDP support, 0.3.4 continue a run that was trained without Efficio.
+- **Released:** 0.3.1 (out-of-memory recovery), 0.3.0 (Hugging Face Trainer and Lightning callbacks), 0.2.x (cross-platform resume, checkpoint modes, storage, Colab auto-shutdown), 0.1.0 (budget stop, exact resume, mixed precision, GPULoader, ImageCache, report). See the [changelog](https://github.com/HuNTer8272/Efficio/blob/main/CHANGELOG.md).
+- **Next, one feature per release:** 0.3.2 LoRA/PEFT adapter checkpoints, 0.3.3 Kaggle 2x T4 DDP support, 0.3.4 continue a run that was trained without Efficio.
 - **Later, not planned in detail:** quota awareness, notifications, safe `torch.compile` support, streaming-dataset resume, a command-line interface, TensorFlow/Keras support.
 
 ## Contributing

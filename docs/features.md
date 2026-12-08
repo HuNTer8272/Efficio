@@ -27,6 +27,7 @@ Back to the [README](../README.md). Details and examples are in the [usage guide
 - **Auto-shutdown on Colab** (`Run(shutdown_when_done=True)`): releases the runtime after the final checkpoint is confirmed in storage. Verified on Colab T4. Available since 0.2.0.
 - Resume quality of the checkpoint modes was checked on the T4 against a noise baseline (an exact resume with tiny weight noise); see [Checkpoint options](usage.md#checkpoint-options).
 - **Hugging Face Trainer and PyTorch Lightning callbacks** (`efficio.adapters`): the time budget, checkpoints and resume for code that trains with `Trainer.train()` or `Trainer.fit()`. Verified on Colab T4 (fp16): a budget stop in the middle of an epoch and the resume, for both. Storage, the light and smallest modes and Kaggle's 2x T4 are covered by CPU tests only or not yet with the callbacks. See [Hugging Face Trainer and PyTorch Lightning](usage.md#hugging-face-trainer-and-pytorch-lightning). Available since 0.3.0.
+- **Out-of-memory recovery** (`run.backward_batch(...)`): when a batch doesn't fit in GPU memory, Efficio splits it into smaller micro-batches and does it again. The optimizer still sees the whole batch, and the smaller size is kept and saved in checkpoints. Verified on a Colab T4 (`benchmarks/verify_oom_recovery.py`, 10/10 checks); BatchNorm models and gradient accumulation are covered by CPU tests only. See [Out-of-memory recovery](usage.md#out-of-memory-recovery). Available since 0.3.1.
 
 ## Visibility
 

@@ -11,7 +11,6 @@ PLANNED = [
     "efficio.preflight",
     "efficio.report.notify",
     "efficio.speed.amp",
-    "efficio.speed.batch_size",
     "efficio.speed.cache",
     "efficio.speed.multigpu",
 ]

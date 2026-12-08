@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Common problems with Efficio 0.2.x, what causes them and what to do. Each entry follows what the code does today. Error messages are quoted as Efficio prints them, so you can search this page for the text you see.
+Common problems with Efficio 0.2.x and 0.3.x, what causes them and what to do. Each entry follows what the code does today. Error messages are quoted as Efficio prints them, so you can search this page for the text you see.
 
 - [Hugging Face token not found](#hugging-face-token-not-found)
 - [Resume fails: the checkpoint was saved by a different run](#resume-fails-the-checkpoint-was-saved-by-a-different-run)
@@ -8,6 +8,7 @@ Common problems with Efficio 0.2.x, what causes them and what to do. Each entry 
 - [StorageInUseError: the storage holds another run's checkpoints](#storageinuseerror-the-storage-holds-another-runs-checkpoints)
 - [Resuming on a machine with a different number of GPUs](#resuming-on-a-machine-with-a-different-number-of-gpus)
 - [The Colab runtime did not shut down after run.report()](#the-colab-runtime-did-not-shut-down-after-runreport)
+- [Hugging Face Trainer and Lightning callbacks](#hugging-face-trainer-and-lightning-callbacks)
 - [Out of memory during training](#out-of-memory-during-training)
 - [pip install problems with the hub extra](#pip-install-problems-with-the-hub-extra)
 - [Other storage errors](#other-storage-errors)
@@ -91,14 +92,33 @@ For other cases (for example 1 GPU to 2 GPUs), this is based on reading the code
 
 **Fix:** Set `storage=`, wait for the upload (raise `upload_timeout` for large checkpoints or slow connections), and call `run.report()` after the loop. If the 60-second warning appears, use Runtime > Disconnect and delete runtime. `shutdown_when_done` is off by default. Code after `run.report()` does not run when the shutdown works.
 
+## Hugging Face Trainer and Lightning callbacks
+
+| Message | Cause and fix |
+| --- | --- |
+| `call efficio_cb.resume_from(trainer) before training starts, also on a fresh start` (or `resume_from(trainer, model)` for Lightning) | `resume_from()` is where Efficio picks the checkpoint and checks the storage. Call it before `trainer.train()` / `trainer.fit()` every time, and pass its result (`None` on a fresh start) to `resume_from_checkpoint=` or `ckpt_path=`. |
+| `pass plugins=[efficio_cb.checkpoint_io] to pl.Trainer(...)` | Lightning saves and loads Efficio's checkpoints through this plugin. Add it to `pl.Trainer(...)`. |
+| `<checkpoint> was not saved by HFTrainerCallback` / `was not saved by LightningCallback` | The `checkpoint_dir` or storage holds checkpoints from `efficio.Run` or the other callback, which the framework can't resume. Use a separate `checkpoint_dir` and storage for each way of training. |
+| `Efficio's ... adapter supports one training process; this run has N` | Multi-process training (`torchrun`, Lightning `strategy="ddp"`) isn't supported yet. Train in one process; DataParallel in one process is allowed. |
+| `WARNING: the Trainer also saves its own checkpoints` / `a ModelCheckpoint callback also saves checkpoints` | Two sets of checkpoints on the disk. Set `save_strategy="no"` (Hugging Face) or `enable_checkpointing=False` (Lightning) unless you need the framework's own files. |
+| `SIGTERMException` raised by `trainer.fit()` | Lightning raises it after a shutdown signal. Efficio has saved first; run the same code again to resume. |
+
+The budget stop with the callbacks is approximate: Efficio checks the budget after each optimizer step and asks the framework to stop, so a long evaluation after that point isn't covered. If you evaluate rarely but for a long time, raise the safety margin (default 600 seconds): `efficio_cb.budget.safety_margin_seconds = 1200` (from 0.3.1 on; with `Run` it is `run.budget.safety_margin_seconds`).
+
 ## Out of memory during training
 
 **Symptom:** `torch.cuda.OutOfMemoryError` (or a CPU out-of-memory crash).
 
-**Cause:** The batch, model or activations don't fit in memory. Efficio 0.2.x does **not** handle this: it does not catch the error, lower the batch size or retry. Automatic batch size with out-of-memory recovery is on the [roadmap](../README.md#roadmap) and not released yet.
+**Cause:** The batch, model or activations don't fit in memory. `run.backward()` doesn't handle this. Since 0.3.1, `run.backward_batch(batch, loss_fn, loss_reduction)` does: it splits a batch that doesn't fit into micro-batches and does it again, and the optimizer still sees the whole batch (see [Out-of-memory recovery](usage.md#out-of-memory-recovery)). The callbacks for the Hugging Face Trainer and Lightning don't have it, because the framework runs the forward pass.
 
-**Workaround:**
+**Messages from `backward_batch`:**
+- `WARNING: out of GPU memory. Batch of 64 now runs as 2 micro-batches of 32`: recovered; nothing to do. The size is kept for later batches.
+- `a micro-batch of 1 sample (the smallest Efficio tries) of the batch of 64 still does not fit`: even the smallest piece is too big. Use a smaller model, shorter inputs or smaller images. Run the same code again to resume from the last checkpoint; `run.save()` refuses after this error, so don't catch it to save.
+- `BatchSplitError: can't split batch['texts'][0] (a str) into micro-batches`: the batch holds something Efficio can't split. Pass `split_fn=lambda batch, start, end: ...`.
+
+**Other things to try:**
 - A general PyTorch technique, not something Efficio has tested or guarantees: lower the batch size in your DataLoader and raise `Run(grad_accum_steps=...)` to keep the effective batch size.
+- `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`, set before PyTorch starts, can reduce fragmentation. Also a general PyTorch setting that Efficio doesn't set or test.
 - Checkpoints still protect the run. After a crash, the latest checkpoint (periodic saves every `save_every_minutes`, default 15) is there, and running the same code again resumes from it.
 - Efficio saves the position in the epoch as a batch number and skips that many batches when it resumes. It does not compare batch sizes. If you hit issues resuming after changing the batch size, try a fresh `checkpoint_dir`.
 - `checkpoint_mode="light"` or `"smallest"` makes checkpoints smaller, but does not reduce training memory.
