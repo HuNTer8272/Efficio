@@ -13,6 +13,7 @@ so the whole batch can't fit and a quarter can.
 """
 
 import argparse
+import contextlib
 import gc
 import os
 import shutil
@@ -95,7 +96,9 @@ def check_recovery(args, folder):
     run = _new_run(os.path.join(folder, "a"))
     model = _model(args.dim, args.hidden)
     model, opt = run.prepare(model, torch.optim.SGD(model.parameters(), lr=0.01))
-    run.hw.precision = "fp32"  # compare gradients without autocast rounding
+    # fp32 for this run, to compare gradients without autocast rounding or loss scaling
+    run.autocast = contextlib.nullcontext
+    run.scaler = torch.amp.GradScaler("cuda", enabled=False)
     limit, whole, quarter = _limit_between(model, x, y, "fp32")
     print(
         f"[verify] peak reserved: whole batch {whole / MB:.0f} MB, quarter {quarter / MB:.0f} "
@@ -111,8 +114,7 @@ def check_recovery(args, folder):
         run.backward_batch((x, y), loss_fn, "mean")
         torch.cuda.synchronize()
         recovered_s = time.perf_counter() - start
-        scale = run.scaler.get_scale() if run.scaler.is_enabled() else 1.0  # fp16 scaler
-        grad = torch.cat([p.grad.flatten() for p in model.parameters()]).cpu() / scale
+        grad = torch.cat([p.grad.flatten() for p in model.parameters()]).cpu()
         weights_and_grads = 2 * sum(p.numel() * p.element_size() for p in model.parameters())
         extra = torch.cuda.memory_allocated() - weights_and_grads - x.nbytes - y.nbytes
         model.zero_grad(set_to_none=True)
