@@ -58,6 +58,44 @@ with run.evaluate_mode():  # eval mode, no gradients, mixed precision
     val_loss = loss_fn(model(x_val), y_val)
 ```
 
+## Several GPUs (Kaggle 2x T4)
+
+New in 0.3.2, needs GPU verification. Kaggle gives two T4 GPUs; a plain `Run` trains on one of them. To use both, put the training code in a function and start it with `efficio.launch`:
+
+```python
+import efficio
+import torch
+
+# Defining data, model classes and functions here is fine, but don't move anything to the
+# GPU outside train().
+
+
+def train():
+    run = efficio.Run(budget="11h30m", storage="hf://your-username/my-run")
+    model = MyModel()
+    optimizer = torch.optim.AdamW(model.parameters(), lr=3e-4)
+    model, optimizer = run.prepare(model, optimizer)  # wrapped in DistributedDataParallel
+    for x, y in run.loop(train_loader, epochs=20):  # each GPU gets its part of every batch
+        with run.autocast():
+            loss = torch.nn.functional.cross_entropy(model(x), y)
+        run.backward(loss)
+        run.step()
+    run.report()  # printed once
+
+
+efficio.launch(train)  # one process per GPU; on Colab or one GPU it just calls train()
+```
+
+- **One process per GPU.** `launch()` starts a copy of `train()` for each GPU, and every copy runs the same code. Process 0 prints, saves checkpoints, uploads to storage and prints the report. All processes stop at the same step when the budget runs out or the session is shut down.
+- **`batch_size` is the whole batch.** With a batch of 128 on two GPUs, each GPU trains on 64, and the optimizer still sees the gradient of 128. You don't change the learning rate, and a run can move between Kaggle 2x T4 and Colab 1x T4: batch `i` contains the same samples on one and on two GPUs. When a batch doesn't divide evenly, the GPUs get parts that differ by one sample and Efficio weights them, which assumes your loss is a mean over the samples (the default for PyTorch losses).
+- **Run `launch()` before anything uses the GPU.** A notebook process that has used CUDA can't start the GPU processes safely. If a cell moved something to the GPU earlier, restart the kernel, then run the cells that define things and the `launch()` cell. Efficio refuses with a message that says so.
+- **Or use `torchrun`.** Write the code to a file (`%%writefile train.py`, with `train()` called at the end) and run `!torchrun --nproc_per_node=2 train.py`. Efficio finds out it is one of several processes by itself.
+- **Data:** a `DataLoader` with `shuffle=True` or `False`, or a `GPULoader` (each GPU keeps the data on itself). Custom samplers, a DataLoader with its own `batch_sampler` and `IterableDataset` aren't supported yet, because every GPU must cut the same batches.
+- **BatchNorm:** each GPU normalizes its part of the batch, which changes training slightly; Efficio warns. `Run(sync_batchnorm=True)` uses the whole batch across GPUs, at some speed cost.
+- **Resuming with another number of GPUs** continues with the same batches. With the same number of GPUs the resume is exact; with a different number, random draws such as dropout differ from an uninterrupted run.
+- **Not yet with multiple GPUs:** `run.backward_batch()` (out-of-memory recovery) and the Hugging Face Trainer / Lightning callbacks. Linux only (Kaggle, a Linux machine); Colab has one GPU.
+- **Speed:** not yet measured on two GPUs. Kaggle gives the notebook 4 CPU cores, which the two processes share for DataLoader workers, so data loading may limit the speed-up; GPULoader and ImageCache need little CPU.
+
 ## Out-of-memory recovery
 
 New in 0.3.1, checked on a Colab T4 (see below). Use `run.backward_batch` instead of `run.autocast()` plus `run.backward()`:

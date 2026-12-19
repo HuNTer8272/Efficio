@@ -39,5 +39,6 @@ Back to the [README](../README.md). Details and examples are in the [usage guide
 These work and are covered by CPU tests, but haven't been confirmed on a GPU yet:
 
 - **Same data order after a resume with a shuffled DataLoader** (per-epoch seeded shuffle).
+- **Training on both of Kaggle's T4 GPUs** (`efficio.launch(train)` or `torchrun`, new in 0.3.2): one process per GPU with DistributedDataParallel. The loader's `batch_size` stays the whole batch, process 0 saves, all processes stop together at the budget, and checkpoints resume on any number of GPUs. Covered by CPU tests with two real processes; the Kaggle check (`benchmarks/verify_multi_gpu.py`) hasn't been run yet, and the speed-up isn't measured. See [Several GPUs](usage.md#several-gpus-kaggle-2x-t4).
 
 The large-image features (ImageCache, CachedImageDataset, GPU augmentation through `gpu_transform`, `evaluate_mode`) have been verified on Kaggle (Tesla T4) but not yet on Colab.

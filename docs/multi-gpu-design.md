@@ -1,7 +1,9 @@
 # Design: training on both of Kaggle's T4 GPUs (multi-GPU)
 
-Status: **draft for review, not implemented** (planned for 0.3.2). Nothing here is decided until
-the open questions at the end are answered.
+Status: **implemented for 0.3.2, needs GPU verification** (`efficio/speed/multigpu.py`, `Run`,
+`GPULoader.shard`, `benchmarks/verify_multi_gpu.py`). The open questions were not answered before
+implementation; the implementation follows each question's proposal, listed in "Decisions taken
+in the implementation" at the end, and can change after review.
 
 ## Goal
 
@@ -65,12 +67,12 @@ same as on one GPU:
 # train.py, started with: torchrun --nproc_per_node=2 train.py
 run = efficio.Run(budget="11h30m", storage="hf://user/repo")
 model, optimizer = run.prepare(model, optimizer)  # wraps the model in DDP
-for x, y in run.loop(train_loader, epochs=20):    # each GPU gets its part of every batch
+for x, y in run.loop(train_loader, epochs=20):  # each GPU gets its part of every batch
     with run.autocast():
         loss = loss_fn(model(x), y)
     run.backward(loss)
     run.step()
-run.report()                                       # printed once, by the first process
+run.report()  # printed once, by the first process
 ```
 
 **`efficio.launch(fn)` starts the processes from a notebook.** It forks one process per GPU,
@@ -81,6 +83,7 @@ CPU it simply calls `fn()`, so the same notebook runs everywhere:
 def train():
     run = efficio.Run(budget="11h30m")
     ...  # the same code as above
+
 
 efficio.launch(train)  # 2 processes on Kaggle 2x T4, 1 on Colab
 ```
@@ -304,3 +307,52 @@ of torch imports.
 5. `benchmarks/verify_multi_gpu.py` and `--gpus 2` in the Efficio benchmark scripts.
 6. README, usage guide, troubleshooting (fork and kernel restart, Windows), CHANGELOG.
 7. Kaggle 2x T4 run, then the README status, only with measured numbers.
+
+## Decisions taken in the implementation
+
+Each open question was implemented with its proposal. Any of them can change after review.
+
+- **Q1 (opt-in):** `efficio.launch(train)` or `torchrun`. A plain `Run` on a 2-GPU machine trains
+  on one GPU and prints a note saying how to use both.
+- **Q2 (DataParallel):** not offered by `Run`. `verify_multi_gpu.py` measures it next to DDP so
+  the choice can be revisited with numbers.
+- **Q3 (batch size):** the loader's `batch_size` is the whole batch. Each process gets its part
+  (`ShardedBatchSampler`, `GPULoader.shard`), and batch `i` holds the same samples on one and on
+  two GPUs.
+- **Q4 (uneven parts):** the parts differ by at most one sample, and `run.backward()` scales each
+  process's loss by `world_size * part / batch`, so DDP's average is the mean over the whole
+  batch. This assumes the loss is a mean over the samples (documented). A last batch with fewer
+  samples than processes is skipped on every process; `batch_size` below the number of
+  processes raises.
+- **Q5 (BatchNorm):** a warning by default; `Run(sync_batchnorm=True)` converts the layers to
+  SyncBatchNorm before the DDP wrap (the optimizer keeps the same parameter objects).
+- **Q6 (out-of-memory recovery):** `backward_batch()` still refuses with several processes.
+- **Q7 (callbacks):** unchanged; they still refuse multi-process training.
+- **Q8 (random states):** process 0 gathers every process's random states at each save
+  (`extra["rank_rng"]`, `extra["world_size"]`). With the same number of processes each restores
+  its own; otherwise process 0 restores its own and the others get new seeds derived from the
+  restored state (`reseed`). On a fresh start processes other than 0 are reseeded too, so dropout
+  and augmentation differ between GPUs. DataLoader workers get per-process seeds (`_RankSeed`).
+- **Q9 (stop agreement):** after every optimizer step, one `all_reduce(max)` of a code: an error
+  in any process (4), a shutdown signal (3), the budget (2), or a periodic save (1, process 0's
+  clock only). A failed background save or upload in process 0 is raised there and makes the
+  others raise `RuntimeError` instead of waiting. In `prepare()`, an error while process 0 checks
+  storage or resumes is passed on the same way.
+- **Q10 (fork safety):** `launch()` counts GPUs with `nvidia-smi -L` (NVML as a fallback), so it
+  doesn't initialize CUDA itself, and refuses with the restart message if
+  `torch.cuda.is_initialized()`. It also refuses on Windows/macOS with several GPUs, and inside a
+  process that is already one of several.
+- **Q11 (Kaggle quota):** still to confirm; the README makes no quota claim for two GPUs.
+
+Other details:
+- The process group timeout is `max(30 min, upload_timeout + 10 min)` for `torchrun`, 30 min with
+  `launch()`, because the other processes wait while process 0 saves and uploads.
+- Only process 0 opens the storage, prints, samples GPU utilization (GPU 0) and prints the report.
+- `optimize_loader` splits the CPU cores between the processes when it adds DataLoader workers.
+- `run.save()` must be called by every process (it gathers the random states); `loop()` does that.
+- Tests: `tests/test_multigpu.py` runs two real processes with the gloo backend on CPU, on Windows
+  and Linux: training equal to one process (uneven parts, gradient accumulation with `no_sync`,
+  DataLoader and GPULoader), stop in one process stopping both, a single checkpoint file, resume
+  from two processes on one and from one on two (weights equal to an unbroken run), an error in
+  process 0 stopping process 1. `verify_multi_gpu.py`'s training checks also ran on Linux CPU
+  through `launch()`'s fork path. Nothing has run on two GPUs yet.
