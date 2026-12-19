@@ -87,6 +87,7 @@ efficio.launch(train)  # one process per GPU; on Colab or one GPU it just calls 
 ```
 
 - **One process per GPU.** `launch()` starts a copy of `train()` for each GPU, and every copy runs the same code. Process 0 prints, saves checkpoints, uploads to storage and prints the report. All processes stop at the same step when the budget runs out or the session is shut down.
+- **Your own `print()` runs in every process**, so in a notebook the lines of both processes can appear mixed together. Print only once with `if run.is_main: print(...)`.
 - **`batch_size` is the whole batch.** With a batch of 128 on two GPUs, each GPU trains on 64, and the optimizer still sees the gradient of 128. You don't change the learning rate, and a run can move between Kaggle 2x T4 and Colab 1x T4: batch `i` contains the same samples on one and on two GPUs. When a batch doesn't divide evenly, the GPUs get parts that differ by one sample and Efficio weights them, which assumes your loss is a mean over the samples (the default for PyTorch losses).
 - **Run `launch()` before anything uses the GPU.** A notebook process that has used CUDA can't start the GPU processes safely. If a cell moved something to the GPU earlier, restart the kernel, then run the cells that define things and the `launch()` cell. Efficio refuses with a message that says so.
 - **Or use `torchrun`.** Write the code to a file (`%%writefile train.py`, with `train()` called at the end) and run `!torchrun --nproc_per_node=2 train.py`. Efficio finds out it is one of several processes by itself.
