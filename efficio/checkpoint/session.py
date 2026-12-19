@@ -302,16 +302,32 @@ class CheckpointSession:
     def poll(self):
         """Call after each optimizer step. Returns "stop" (save with blocking=True, then
         stop training), "save" (a periodic save, blocking=False) or None."""
+        return self.apply(self.wanted())
+
+    # Codes for wanted()/apply(); with several processes the highest one wins (multigpu.py).
+    NOTHING, SAVE, BUDGET, SIGNAL = 0, 1, 2, 3
+
+    def wanted(self, periodic=True):
+        """What this process wants after a step, as a code: SIGNAL, BUDGET, SAVE or
+        NOTHING. periodic=False leaves out periodic saves (they are process 0's decision)."""
         if self.signal_received:
+            return self.SIGNAL
+        if self.budget.nearly_out():
+            return self.BUDGET
+        if periodic and time.time() - self.last_save >= self.save_every:
+            return self.SAVE
+        return self.NOTHING
+
+    def apply(self, code):
+        """Turn an agreed code into poll()'s answer, and record the stop reason."""
+        if code == self.SIGNAL:
             self.stop_reason = "shutdown signal"
-        elif self.budget.nearly_out():
+        elif code == self.BUDGET:
             self.stop_reason = "time budget nearly used"
         if self.stop_reason:
             self.log(f"[efficio] stopping: {self.stop_reason}")
             return "stop"
-        if time.time() - self.last_save >= self.save_every:
-            return "save"
-        return None
+        return "save" if code == self.SAVE else None
 
     @property
     def should_stop(self):

@@ -96,6 +96,7 @@ class GPULoader:
         self.seed = seed
         self.epoch = 0
         self._start_batch = 0
+        self._sharding = None  # multi-GPU: this process's part of each batch (shard())
 
     @classmethod
     def from_tensors(
@@ -128,8 +129,29 @@ class GPULoader:
         )
 
     def __len__(self):
+        if self._sharding is not None:
+            return len(self._sharding)
         n = len(self.x)
         return n // self.batch_size if self.drop_last else math.ceil(n / self.batch_size)
+
+    def shard(self, rank, world_size):
+        """Multi-GPU: yield only process `rank`'s part of each batch. batch_size stays the
+        whole batch; the parts of all processes together are the batches of one GPU. Run.loop
+        calls this."""
+        from .multigpu import _Sharding
+
+        self._sharding = _Sharding(len(self.x), self.batch_size, self.drop_last, rank, world_size)
+
+    def share(self, i):
+        """Multi-GPU: (samples this process gets, samples in the whole batch) for batch i."""
+        return self._sharding.share(i)
+
+    def to(self, device):
+        """Move the data to another device (multi-GPU: each process's own GPU)."""
+        device = torch.device(device)
+        if device != self.device:
+            self.x, self.y, self.device = self.x.to(device), self.y.to(device), device
+        return self
 
     def set_epoch(self, epoch):
         """Pick the shuffle order for an epoch. Run.loop calls this; without it, each
@@ -153,7 +175,11 @@ class GPULoader:
         start, self._start_batch = self._start_batch, 0
         self.epoch += 1
         for b in range(start, len(self)):
-            idx = order[b * self.batch_size : (b + 1) * self.batch_size]
+            if self._sharding is not None:
+                first, last = self._sharding.part(b)
+                idx = order[first:last]
+            else:
+                idx = order[b * self.batch_size : (b + 1) * self.batch_size]
             x = self.x[idx]
             if self.is_image:
                 x = x.float().div_(255)

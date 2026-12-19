@@ -94,9 +94,10 @@ def seeded_shuffle(loader, base_seed=None):
     return new, set_epoch
 
 
-def optimize_loader(loader, hw):
+def optimize_loader(loader, hw, processes=1):
     """Returns (loader, changes). `changes` is a list of short descriptions. Entries that
-    start with "unchanged", "already" or "note" describe something that was not changed."""
+    start with "unchanged", "already" or "note" describe something that was not changed.
+    processes: training processes sharing the CPU cores (multi-GPU), which split the workers."""
     if not isinstance(loader, DataLoader):
         return loader, ["unchanged: not a torch DataLoader"]
     if isinstance(loader.dataset, IterableDataset):
@@ -108,7 +109,7 @@ def optimize_loader(loader, hw):
     if old_workers > 0:
         workers = old_workers  # the user chose this, keep it
     elif _can_add_workers():
-        workers = min(_cpu_count(), MAX_WORKERS)
+        workers = max(1, min(_cpu_count() // max(processes, 1), MAX_WORKERS))
     else:
         workers = 0
     pin = hw.device == "cuda"

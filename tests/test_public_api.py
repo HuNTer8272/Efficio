@@ -12,13 +12,13 @@ PLANNED = [
     "efficio.report.notify",
     "efficio.speed.amp",
     "efficio.speed.cache",
-    "efficio.speed.multigpu",
 ]
 
 
 def test_all_names_exist():
     expected = {
         "Run",
+        "launch",
         "GPULoader",
         "ImageCache",
         "CachedImageDataset",
