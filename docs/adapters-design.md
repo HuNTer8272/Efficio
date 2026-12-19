@@ -324,7 +324,7 @@ proposed here.
   - Every rank would run the callback.
   - Only rank 0 may save or upload, and the stop decision must be the same on all ranks, or
     they hang.
-  - This belongs with the DDP work planned for 0.3.0. Until then the adapters raise a clear
+  - This belongs with the multi-GPU (DDP) work planned for 0.3.2. Until then the adapters raise a clear
     error on more than one process.
 - **E2. HF DataParallel.** HF wraps the model in `DataParallel` on Kaggle 2x T4 by default. That
   is a single process, so it is supported. The fingerprint uses the unwrapped model's names (no

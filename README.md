@@ -73,7 +73,7 @@ Every feature, with what has been verified on a GPU and what has not, is in the 
 ## Known limitations
 
 - **PyTorch only.** TensorFlow/Keras support is planned.
-- **Single GPU.** On Kaggle's 2x T4 machines, `Run` trains on one GPU.
+- **Single GPU.** On Kaggle's 2x T4 machines, `Run` trains on one GPU. Using both is planned for 0.3.2.
 - **Framework callbacks run in one process.** Multi-process training (`torchrun`, Lightning `strategy="ddp"`) raises an error.
 - **GPULoader** needs a dataset with `.data` and `.targets` (`from_torchvision`), or tensors passed to `GPULoader.from_tensors`.
 - **Windows and macOS:** Efficio doesn't add DataLoader workers automatically there, because worker processes need a picklable dataset and an `if __name__ == "__main__":` guard. Set `num_workers` yourself to use them.
@@ -81,7 +81,7 @@ Every feature, with what has been verified on a GPU and what has not, is in the 
 ## Roadmap
 
 - **Released:** 0.3.1 (out-of-memory recovery), 0.3.0 (Hugging Face Trainer and Lightning callbacks), 0.2.x (cross-platform resume, checkpoint modes, storage, Colab auto-shutdown), 0.1.0 (budget stop, exact resume, mixed precision, GPULoader, ImageCache, report). See the [changelog](https://github.com/HuNTer8272/Efficio/blob/main/CHANGELOG.md).
-- **Next, one feature per release:** 0.3.2 LoRA/PEFT adapter checkpoints, 0.3.3 Kaggle 2x T4 DDP support, 0.3.4 continue a run that was trained without Efficio.
+- **Next, one feature per release:** 0.3.2 training on both of Kaggle's T4 GPUs (multi-GPU), 0.3.3 LoRA/PEFT adapter checkpoints, 0.3.4 continue a run that was trained without Efficio.
 - **Later, not planned in detail:** quota awareness, notifications, safe `torch.compile` support, streaming-dataset resume, a command-line interface, TensorFlow/Keras support.
 
 ## Contributing
