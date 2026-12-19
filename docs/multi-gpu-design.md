@@ -171,6 +171,14 @@ The checkpoint format stays the same. `extra` gains `world_size`, and the random
   otherwise its generators get a new seed. The data order stays exact (section 3), but
   dropout and random augmentation draws differ from an unbroken run. That is Q8.
 - A checkpoint from one GPU (0.3.1 or earlier) resumes on two GPUs the same way.
+- "Exact" is promised for two processes only. With two, each gradient element is a sum of
+  two numbers, which has one result whatever the order. With more than two, DDP rebuilds its
+  gradient buckets after a resume and can reduce them in another grouping, so the additions
+  happen in a different order: correct training, but not bit-identical. Kaggle has two GPUs,
+  so this is outside v1's target and is documented rather than worked around.
+  `test_stop_and_resume_on_two_processes_keeps_each_process_random_state` stops and resumes
+  two processes with dropout and requires bit-identical weights; it fails if only process 0's
+  random state is restored.
 
 **Stopping together.** This is the part that can hang a run. If process 0 stops at step 500
 and process 1 goes on, process 1 waits in its next gradient average forever. So the stop

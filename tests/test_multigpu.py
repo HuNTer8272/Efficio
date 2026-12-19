@@ -27,11 +27,16 @@ def _data():
     return x, torch.randint(0, CLASSES, (N,), generator=g)
 
 
-def _train(ckdir, out, loader_kind="dataloader", stop_at=None, stop_rank=None, accum=2):
+def _train(
+    ckdir, out, loader_kind="dataloader", stop_at=None, stop_rank=None, accum=2, dropout=0.0
+):
     """Trains EPOCHS epochs (or stops at step stop_at); process 0 saves the result to out."""
     torch.manual_seed(0)
     x, y = _data()
-    model = nn.Sequential(nn.Linear(DIM, 16), nn.ReLU(), nn.Linear(16, CLASSES))
+    layers = [nn.Linear(DIM, 16), nn.ReLU(), nn.Linear(16, CLASSES)]
+    if dropout:  # random draws that differ per process
+        layers.insert(2, nn.Dropout(dropout))
+    model = nn.Sequential(*layers)
     opt = torch.optim.SGD(model.parameters(), lr=0.1)
     run = efficio.Run(
         checkpoint_dir=ckdir,
@@ -221,6 +226,23 @@ def test_stop_on_two_processes_resume_on_one_and_back(tmp_path):
     finished2 = _weights(tmp_path / "finished_on_two.pt")
     assert finished2["step"] == EPOCHS * 3
     _assert_same_weights(_weights(ref), finished2)
+
+
+@needs_gloo
+def test_stop_and_resume_on_two_processes_keeps_each_process_random_state(tmp_path):
+    """Dropout draws differ per process: a resume on the same number of processes must
+    restore every process's own random state, or the weights drift from an unbroken run."""
+    _spawn(
+        _train, str(tmp_path / "ref"), str(tmp_path / "ref.pt"), "dataloader", None, None, 2, 0.5
+    )
+    ck = tmp_path / "ck"
+    _spawn(_train, str(ck), str(tmp_path / "stopped.pt"), "dataloader", 4, 1, 2, 0.5)
+    assert _weights(tmp_path / "stopped.pt")["step"] == 4
+    _spawn(_train, str(ck), str(tmp_path / "resumed.pt"), "dataloader", None, None, 2, 0.5)
+    ref, resumed = _weights(tmp_path / "ref.pt"), _weights(tmp_path / "resumed.pt")
+    assert resumed["step"] == ref["step"] == EPOCHS * 3
+    for k in ref["weights"]:
+        assert torch.equal(ref["weights"][k], resumed["weights"][k]), k
 
 
 @needs_gloo
