@@ -45,9 +45,11 @@ def _read(folder, name):
 
 def _images(n, seed=0):
     g = torch.Generator().manual_seed(seed)
-    x = torch.randint(0, 256, (n, 32, 32, 3), dtype=torch.uint8, generator=g)
-    # learnable labels: the brightest of 10 vertical stripes
-    y = x.float().mean(dim=(1, 3))[:, :30].reshape(n, 10, 3).mean(2).argmax(1)
+    y = torch.randint(0, 10, (n,), generator=g)
+    # learnable labels: each class has its own colour, mixed with noise
+    colours = torch.randint(0, 256, (10, 1, 1, 3), generator=torch.Generator().manual_seed(99))
+    noise = torch.randint(0, 256, (n, 32, 32, 3), generator=g)
+    x = ((colours[y] + noise) // 2).to(torch.uint8)
     return x, y
 
 
