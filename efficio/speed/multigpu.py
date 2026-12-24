@@ -117,8 +117,11 @@ def _use_nccl():
 def _destroy():
     """Close the process group once every process is done with it. Without the barrier, a
     process that finishes first can close its connections while another still uses them,
-    and gloo then aborts the other process (SIGABRT, seen on Linux CI)."""
+    and gloo then aborts the other process (SIGABRT, seen on Linux CI). The DDP model is
+    often held in reference cycles (Run, closures): collect it first, or it is freed after
+    the process group is gone, which aborts the same way."""
     if dist.is_available() and dist.is_initialized():
+        gc.collect()
         try:
             dist.barrier()
         except Exception:  # another process already failed; nothing left to wait for
@@ -315,7 +318,6 @@ def _worker(rank, fn, args, kwargs, world_size, port, timeout_s=DEFAULT_TIMEOUT_
         # The traceback keeps fn's locals (the DDP model) alive; if they were freed after the
         # process group is closed, gloo would abort at exit. Line info stays for the message.
         traceback.clear_frames(e.__traceback__)
-        gc.collect()
         _destroy()
         raise
     _destroy()
