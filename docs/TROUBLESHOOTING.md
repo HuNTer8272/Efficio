@@ -108,7 +108,7 @@ The budget stop with the callbacks is approximate: Efficio checks the budget aft
 
 ## Training on several GPUs
 
-New in 0.3.2 (`efficio.launch(train)` or `torchrun`), and not yet verified on two GPUs.
+New in 0.3.2 (`efficio.launch(train)` or `torchrun`), verified on Kaggle 2x T4.
 
 | Message or symptom | Cause and what to do |
 |---|---|

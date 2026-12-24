@@ -1,6 +1,6 @@
 # Design: training on both of Kaggle's T4 GPUs (multi-GPU)
 
-Status: **implemented for 0.3.2, needs GPU verification** (`efficio/speed/multigpu.py`, `Run`,
+Status: **implemented in 0.3.2, verified on Kaggle 2x T4 (9/9 checks)** (`efficio/speed/multigpu.py`, `Run`,
 `GPULoader.shard`, `benchmarks/verify_multi_gpu.py`). The open questions were not answered before
 implementation; the implementation follows each question's proposal, listed in "Decisions taken
 in the implementation" at the end, and can change after review.
@@ -322,8 +322,8 @@ Each open question was implemented with its proposal. Any of them can change aft
 
 - **Q1 (opt-in):** `efficio.launch(train)` or `torchrun`. A plain `Run` on a 2-GPU machine trains
   on one GPU and prints a note saying how to use both.
-- **Q2 (DataParallel):** not offered by `Run`. `verify_multi_gpu.py` measures it next to DDP so
-  the choice can be revisited with numbers.
+- **Q2 (DataParallel):** not offered by `Run`. Measured on Kaggle 2x T4 (ResNet-18, GPULoader):
+  one GPU 770 epochs per hour, DDP 1185 (1.54x), DataParallel 250 (0.32x).
 - **Q3 (batch size):** the loader's `batch_size` is the whole batch. Each process gets its part
   (`ShardedBatchSampler`, `GPULoader.shard`), and batch `i` holds the same samples on one and on
   two GPUs.

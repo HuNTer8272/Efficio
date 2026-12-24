@@ -4,6 +4,8 @@ All notable changes to Efficio are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-24
+
 ### Added
 
 - Training on several GPUs of one machine, such as Kaggle's 2x T4: put the training code in a function and call `efficio.launch(train)`, or start a script with `torchrun`. Each GPU gets its own process and `Run` trains with DistributedDataParallel.
@@ -13,7 +15,8 @@ All notable changes to Efficio are listed here. The format follows [Keep a Chang
   - `Run(sync_batchnorm=True)` makes BatchNorm use the whole batch across GPUs; by default Efficio warns that each GPU normalizes its own part.
   - On a machine with several GPUs, a plain `Run` still trains on one and says how to use all of them.
   - `launch()` needs Linux, and must run before the notebook uses the GPU. `run.backward_batch()` and the Hugging Face Trainer / Lightning callbacks don't support several GPUs yet.
-  - Covered by CPU tests with two real processes; `benchmarks/verify_multi_gpu.py` checks it on Kaggle 2x T4 and has not been run yet.
+  - Verified on Kaggle 2x T4 (`benchmarks/verify_multi_gpu.py`, 9/9 checks): ResNet-18 1.54x faster per epoch on two GPUs (1185 vs 770 epochs per hour); final loss within 0.0033 of a 1-GPU run; a budget stop on two GPUs resumed on one and finished within 0.0025 of the unbroken run. `nn.DataParallel` measured 0.32x, so it isn't used. Storage, the shutdown signal and the light/smallest modes with several GPUs are covered by CPU tests only.
+  - Exact resume is promised for two GPUs: each process restores its own random state (CPU test with dropout, bit-identical).
 
 ## [0.3.1] - 2026-12-08
 
@@ -152,6 +155,7 @@ First public release.
 - On Windows and macOS, DataLoader workers are not added automatically.
 - Planned features (light checkpoints, Hub and Drive storage, automatic batch size, pre-flight check, budget planner, auto-shutdown, multi-GPU, notifications, framework adapters) are not included; their modules raise `NotImplementedError`.
 
+[0.3.2]: https://github.com/HuNTer8272/Efficio/releases/tag/v0.3.2
 [0.3.1]: https://github.com/HuNTer8272/Efficio/releases/tag/v0.3.1
 [0.3.0]: https://github.com/HuNTer8272/Efficio/releases/tag/v0.3.0
 [0.2.1]: https://github.com/HuNTer8272/Efficio/releases/tag/v0.2.1

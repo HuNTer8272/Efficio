@@ -60,7 +60,9 @@ with run.evaluate_mode():  # eval mode, no gradients, mixed precision
 
 ## Several GPUs (Kaggle 2x T4)
 
-New in 0.3.2, needs GPU verification. Kaggle gives two T4 GPUs; a plain `Run` trains on one of them. To use both, put the training code in a function and start it with `efficio.launch`:
+On Kaggle 2x T4 (`benchmarks/verify_multi_gpu.py`, 9/9 checks): ResNet-18 trained 1.54x faster per epoch on two GPUs than on one (1185 vs 770 epochs per hour); a 2-GPU run ended within 0.0033 of a 1-GPU run's final loss; a budget stop running out in one process stopped both at the same step with one checkpoint, which resumed on one GPU and finished within 0.0025 of the unbroken run. `nn.DataParallel` measured 0.32x (slower than one GPU), so Efficio doesn't use it.
+
+New in 0.3.2. Kaggle gives two T4 GPUs; a plain `Run` trains on one of them. To use both, put the training code in a function and start it with `efficio.launch`:
 
 ```python
 import efficio
