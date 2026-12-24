@@ -113,7 +113,14 @@ def _use_nccl():
 
 
 def _destroy():
+    """Close the process group once every process is done with it. Without the barrier, a
+    process that finishes first can close its connections while another still uses them,
+    and gloo then aborts the other process (SIGABRT, seen on Linux CI)."""
     if dist.is_available() and dist.is_initialized():
+        try:
+            dist.barrier()
+        except Exception:  # another process already failed; nothing left to wait for
+            pass
         dist.destroy_process_group()
 
 
