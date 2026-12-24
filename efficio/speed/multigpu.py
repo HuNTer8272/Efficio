@@ -8,6 +8,7 @@ gets its part of every batch, so training matches one GPU (up to floating-point 
 
 import atexit
 import datetime
+import gc
 import hashlib
 import os
 import random
@@ -15,6 +16,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import traceback
 
 import torch
 import torch.distributed as dist
@@ -309,8 +311,14 @@ def _worker(rank, fn, args, kwargs, world_size, port, timeout_s=DEFAULT_TIMEOUT_
     )
     try:
         fn(*args, **kwargs)
-    finally:
+    except BaseException as e:
+        # The traceback keeps fn's locals (the DDP model) alive; if they were freed after the
+        # process group is closed, gloo would abort at exit. Line info stays for the message.
+        traceback.clear_frames(e.__traceback__)
+        gc.collect()
         _destroy()
+        raise
+    _destroy()
 
 
 def launch(fn, *args, num_gpus=None, **kwargs):
