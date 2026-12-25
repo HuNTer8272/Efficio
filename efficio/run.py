@@ -14,6 +14,10 @@ Usage:
 Out-of-memory recovery: replace autocast() + backward() with backward_batch(), which splits
 a batch that doesn't fit into micro-batches and does it again:
     loss = run.backward_batch(batch, loss_fn, loss_reduction="mean")
+
+Several GPUs (Kaggle 2x T4): put the training code in a function and start it with
+efficio.launch(train), or run the script with torchrun. Run then trains with
+DistributedDataParallel; the loader's batch_size stays the batch the optimizer sees.
 """
 
 import contextlib
@@ -34,6 +38,7 @@ from .speed.batch_size import REDUCTIONS, MicroBatcher
 from .speed.dataloader import optimize_loader, seeded_shuffle
 from .speed.gpu_data import GPULoader, fits_on_gpu
 from .speed.memory_format import use_channels_last
+from .speed.multigpu import ERROR, Distributed, reseed, shard_loader
 
 _END = object()
 
@@ -122,6 +127,14 @@ class Run:
     micro_batch_size: for backward_batch() only. None (default): each batch runs whole and
         is split into micro-batches only after an out-of-memory error. A number: never put
         more samples than this in one forward pass (still halved if that doesn't fit).
+    sync_batchnorm: multi-GPU only. False (default): each GPU's BatchNorm layers normalize
+        its part of the batch, which changes training slightly (a warning says so). True:
+        convert them to SyncBatchNorm, which uses the whole batch, at some speed cost.
+
+    With several GPU processes (efficio.launch(train) or torchrun), every process runs the
+    same code. Process 0 prints, saves and uploads; all processes stop at the same step. The
+    loss passed to backward() must be a mean over the samples of the batch, as most losses
+    are by default.
     """
 
     def __init__(
@@ -143,6 +156,7 @@ class Run:
         upload_timeout=120,
         shutdown_when_done=False,
         micro_batch_size=None,
+        sync_batchnorm=False,
     ):
         if save_trainable_only not in ("auto", True, False):
             raise ValueError(
@@ -159,20 +173,22 @@ class Run:
                 f"micro_batch_size must be None or a whole number >= 1, not {micro_batch_size!r}"
             )
         self.profiler = Profiler()  # setup time is measured from here
+        # Several training processes (launch() or torchrun): one GPU each, process 0 talks.
+        self._dist = Distributed.setup(timeout_s=max(1800, upload_timeout + 600))
         self.hw = detect_hardware()
-        self.device = torch.device(self.hw.device)
+        self.device = self._dist.device if self._dist else torch.device(self.hw.device)
         time_budget = Budget.parse(budget)
         self.state = TrainState(grad_accum_steps=grad_accum_steps)
-        self.verbose = verbose
+        self.verbose = verbose and self.is_main
         ckpt = CheckpointManager(
             checkpoint_dir
             or default_checkpoint_dir(self.hw.platform, session_disk=storage is not None),
             mode=checkpoint_mode,
             async_save=async_save,
         )
-        remote = (
+        remote = (  # only process 0 reads and writes storage
             open_remote(storage, keep_remote, ckpt.directory, self.hw.platform, self._log)
-            if storage is not None
+            if storage is not None and self.is_main
             else None
         )
         # Resume, save, upload, budget-stop and shutdown decisions; shared with the adapters.
@@ -205,7 +221,23 @@ class Run:
         self._micro_batch_size = micro_batch_size
         self._batcher = MicroBatcher(micro_batch_size, self.hw.vram_gb)
         self._resumed_from = None
+        self.sync_batchnorm = sync_batchnorm
+        self._ddp = None  # the DistributedDataParallel wrapper, made in prepare()
+        self._sharder = None  # the loader's split of each batch over the processes
+        self._loss_scale = 1.0  # this process's share of the batch, for uneven splits
         self._log(describe(self.hw))
+        if self._dist:
+            n = self._dist.world_size
+            self.optimizations.append(f"{n} GPUs (DistributedDataParallel)")
+            self._log(
+                f"[efficio] multi-GPU: {n} processes, one per GPU (DistributedDataParallel). "
+                "batch_size is the whole batch; each GPU trains on its part of it"
+            )
+        elif self.hw.gpu_count > 1:
+            self._log(
+                f"[efficio] note: training on 1 of {self.hw.gpu_count} GPUs. To use all of them, "
+                "put the training code in a function train() and call efficio.launch(train)"
+            )
         if self.hw.device == "cuda":
             torch.backends.cudnn.benchmark = True
             self.optimizations.append("cudnn.benchmark")
@@ -233,12 +265,24 @@ class Run:
     _stop_reason = _session_attr("stop_reason")
     _signal_received = _session_attr("signal_received")
 
+    @property
+    def is_main(self):
+        """True in the process that prints, saves and uploads (process 0, or the only one)."""
+        return self._dist is None or self._dist.is_main
+
+    @property
+    def world_size(self):
+        """The number of training processes (1, or one per GPU with launch()/torchrun)."""
+        return self._dist.world_size if self._dist else 1
+
     # ---------- setup ----------
     def prepare(self, model, optimizer, scheduler=None):
         """Move the model to the device, apply channels_last if chosen and resume from the
         latest checkpoint. Returns (model, optimizer)."""
         self.model = model.to(self.device)
         self.optimizer, self.scheduler = optimizer, scheduler
+        if self._dist:
+            self._prepare_batchnorm()
         use, reason = use_channels_last(self.channels_last_setting, self.hw.device, self.model)
         if use:
             self.model = self.model.to(memory_format=torch.channels_last)
@@ -263,21 +307,77 @@ class Run:
                 f"({frozen} frozen tensors are checked, not saved)"
             )
         self.ckpt.fingerprint = run_fingerprint(self.model, optimizer)
+        if self._dist is None:
+            self._resume()
+            return self.model, self.optimizer
+        # Process 0 checks storage and downloads first; the others then load the same file.
+        error = None
+        if self._dist.is_main:
+            try:
+                self._resume()
+            except BaseException as e:  # tell the others before raising, or they wait forever
+                error = e
+        if self._dist.agree(ERROR if error is not None else 0) == ERROR:
+            if error is not None:
+                raise error
+            raise RuntimeError("[efficio] process 0 failed while resuming; see its error above")
+        if not self._dist.is_main:
+            self._resume()
+        self._restore_rank_rng()
+        from torch.nn.parallel import DistributedDataParallel
+
+        ids = [self._dist.local_rank] if self.device.type == "cuda" else None
+        self._ddp = DistributedDataParallel(self.model, device_ids=ids)
+        return self._ddp, self.optimizer
+
+    def _resume(self):
         if self.remote is not None:
             self._session.check_storage_owner()
-        if self.resume:
-            saved = self._session.load_latest(self.model, optimizer, scheduler, self.scaler)
-            if saved is not None:
-                for k, v in saved.items():
-                    setattr(self.state, k, v)
-                self._resumed_from = (saved["epoch"], saved["batch_in_epoch"])
-                self._shuffle_seed = self.ckpt.extra.get("shuffle_seed")
-                self._resume_micro_batch(self.ckpt.extra.get("micro_batch"))
-                self._log(
-                    f"[efficio] resumed from epoch {saved['epoch']}, "
-                    f"batch {saved['batch_in_epoch']}, step {saved['step']}"
-                )
-        return self.model, self.optimizer
+        if not self.resume:
+            return
+        saved = self._session.load_latest(self.model, self.optimizer, self.scheduler, self.scaler)
+        if saved is not None:
+            for k, v in saved.items():
+                setattr(self.state, k, v)
+            self._resumed_from = (saved["epoch"], saved["batch_in_epoch"])
+            self._shuffle_seed = self.ckpt.extra.get("shuffle_seed")
+            self._resume_micro_batch(self.ckpt.extra.get("micro_batch"))
+            self._log(
+                f"[efficio] resumed from epoch {saved['epoch']}, "
+                f"batch {saved['batch_in_epoch']}, step {saved['step']}"
+            )
+
+    def _restore_rank_rng(self):
+        """Multi-GPU: each process gets its own random streams back after a resume with the
+        same number of processes; otherwise (fresh start, other GPU count) processes other
+        than 0 get new ones derived from the restored state."""
+        rank = self._dist.rank
+        saved = self.ckpt.extra.get("rank_rng") if self._resumed_from else None
+        same = saved and self.ckpt.extra.get("world_size") == self._dist.world_size
+        if same and rank < len(saved):
+            _set_rng_state(saved[rank])
+        elif rank > 0:
+            reseed(rank)
+        if self._resumed_from and not same:
+            self._log(
+                "[efficio] resumed with a different number of GPUs: the data order is the same, "
+                "random draws such as dropout differ from an uninterrupted run"
+            )
+
+    def _prepare_batchnorm(self):
+        norms = (torch.nn.BatchNorm1d, torch.nn.BatchNorm2d, torch.nn.BatchNorm3d)
+        if not any(isinstance(m, norms) for m in self.model.modules()):
+            return
+        if self.sync_batchnorm:
+            self.model = torch.nn.SyncBatchNorm.convert_sync_batchnorm(self.model)
+            self.optimizations.append("SyncBatchNorm")
+            self._log("[efficio] BatchNorm layers use the whole batch across GPUs (SyncBatchNorm)")
+        else:
+            self._log(
+                "[efficio] WARNING: the model has BatchNorm layers. Each GPU normalizes its part "
+                "of the batch with its own statistics, which changes training slightly compared "
+                "with one GPU. Pass Run(sync_batchnorm=True) to use the whole batch (slower)."
+            )
 
     def _resume_micro_batch(self, saved):
         size = MicroBatcher.resume_size(saved, self._micro_batch_size, self.hw.vram_gb)
@@ -291,12 +391,15 @@ class Run:
 
     @contextlib.contextmanager
     def autocast(self):
-        """Mixed precision context for the forward pass: fp16 or bf16 on GPU, no-op on CPU."""
-        if self.hw.precision == "fp32":
-            yield
-            return
-        dtype = torch.bfloat16 if self.hw.precision == "bf16" else torch.float16
-        with torch.autocast(device_type="cuda", dtype=dtype):
+        """Mixed precision context for the forward pass: fp16 or bf16 on GPU, no-op on CPU.
+        Multi-GPU with gradient accumulation: also skips the gradient exchange between GPUs on
+        the batches before an optimizer step (it happens once, on the last one)."""
+        with contextlib.ExitStack() as stack:
+            if self._ddp is not None and self._micro + 1 < self.state.grad_accum_steps:
+                stack.enter_context(self._ddp.no_sync())
+            if self.hw.precision != "fp32" and self.device.type == "cuda":
+                dtype = torch.bfloat16 if self.hw.precision == "bf16" else torch.float16
+                stack.enter_context(torch.autocast(device_type="cuda", dtype=dtype))
             yield
 
     @contextlib.contextmanager
@@ -355,6 +458,9 @@ class Run:
                     fetched = time.perf_counter()
                     if self.state.batch_size == 0 and getattr(loader, "batch_size", None):
                         self.state.batch_size = loader.batch_size
+                    if self._sharder is not None:  # uneven split: weight this GPU's share
+                        here, whole = self._sharder.share(i)
+                        self._loss_scale = self.world_size * here / whole
                     self.state.batch_in_epoch = i + 1
                     # Time up to the first trained batch (worker start-up, resume skipping) is setup
                     first = prof.first_batch_at is None
@@ -362,7 +468,7 @@ class Run:
                         prof.first_batch(fetched)
                         # Start sampling only now: DataLoader workers are already forked
                         # (forking with a running thread can deadlock) and setup is excluded
-                        if self.hw.device == "cuda":
+                        if self.hw.device == "cuda" and self.is_main:
                             self._gpu.start()
                     batch = _move(batch, self.device, self.channels_last and not gpu_transform)
                     if gpu_transform is not None:
@@ -389,12 +495,17 @@ class Run:
     def _prepare_loader(self, loader):
         if isinstance(loader, GPULoader):
             self._note_optimization("GPULoader (data on the GPU)")
+            if self._dist:
+                loader.to(self.device)  # each process keeps the data on its own GPU
+                loader.shard(self._dist.rank, self._dist.world_size)
+                self._sharder = loader
+                self.state.batch_size = loader.batch_size
             return loader
         if self.hw.device == "cuda":
             self._gpu_loader_fits = fits_on_gpu(getattr(loader, "dataset", None), self.device)
         self._image_files = _decodes_image_files(getattr(loader, "dataset", None))
         if self.optimize_data:
-            loader, changes = optimize_loader(loader, self.hw)
+            loader, changes = optimize_loader(loader, self.hw, processes=self.world_size)
             applied = [c for c in changes if not c.startswith(("unchanged", "already", "note"))]
             if applied:
                 self._note_optimization(f"dataloader ({', '.join(applied)})")
@@ -404,6 +515,9 @@ class Run:
         loader, self._set_epoch = seeded_shuffle(loader, self._shuffle_seed)
         if self._set_epoch is not None:
             self._shuffle_seed = self._set_epoch.base_seed
+        if self._dist:
+            self.state.batch_size = loader.batch_size
+            loader, self._sharder = shard_loader(loader, self._dist.rank, self._dist.world_size)
         return loader
 
     def _note_optimization(self, text):
@@ -412,6 +526,8 @@ class Run:
 
     def backward(self, loss):
         """Backward pass with gradient scaling (fp16) and gradient accumulation."""
+        if self._loss_scale != 1.0:  # multi-GPU, uneven split of this batch
+            loss = loss * self._loss_scale
         self.scaler.scale(loss / self.state.grad_accum_steps).backward()
 
     def backward_batch(self, batch, loss_fn, loss_reduction, split_fn=None):
@@ -451,8 +567,9 @@ class Run:
         if torch.distributed.is_available() and torch.distributed.is_initialized():
             if torch.distributed.get_world_size() > 1:
                 raise RuntimeError(
-                    "backward_batch() supports one training process; multi-GPU (DDP) "
-                    "support is planned for a later release"
+                    "backward_batch() supports one training process; out-of-memory recovery "
+                    "with several GPUs is planned for a later release. Use autocast() and "
+                    "backward() with multi-GPU training"
                 )
         return self._batcher.run(
             batch,
@@ -494,7 +611,8 @@ class Run:
         if self._micro < self.state.grad_accum_steps:
             return
         self._micro = 0
-        self._session.check()  # raise a failed background save or upload here, not later
+        if self._dist is None:  # with several processes: in _maybe_save_or_stop()
+            self._session.check()  # raise a failed background save or upload here, not later
         self.scaler.step(self.optimizer)
         self.scaler.update()
         self.optimizer.zero_grad(set_to_none=True)
@@ -521,6 +639,23 @@ class Run:
         micro = self._batcher.to_extra()
         if micro is not None:
             extra["micro_batch"] = micro
+        if self._dist:  # every process calls save(); process 0 writes
+            rngs = self._dist.all_gather(_rng_state())
+            path = None
+            if self._dist.is_main:
+                extra.update(rank_rng=rngs, world_size=self._dist.world_size)
+                path = self._session.save(
+                    self.state,
+                    self.model,
+                    self.optimizer,
+                    self.scheduler,
+                    self.scaler,
+                    extra=extra,
+                    blocking=blocking,
+                )
+            if blocking:  # the others wait until the file (and its upload) is done
+                self._dist.barrier()
+            return path
         return self._session.save(
             self.state,
             self.model,
@@ -532,11 +667,31 @@ class Run:
         )
 
     def _maybe_save_or_stop(self):
-        action = self._session.poll()
+        if self._dist:
+            action = self._agreed_action()
+        else:
+            action = self._session.poll()
         if action == "stop":
             self.save()  # waits for any background save, then writes
         elif action == "save":
             self.save(blocking=False)
+
+    def _agreed_action(self):
+        """Multi-GPU: all processes take the same decision after each step, or one would wait
+        for the others forever. The highest wish wins: an error in one process, a shutdown
+        signal, the budget, then a periodic save (process 0's clock decides those)."""
+        error = None
+        try:
+            self._session.check()
+        except Exception as e:
+            error = e
+        wish = self._session.wanted(periodic=self._dist.is_main)
+        agreed = self._dist.agree(ERROR if error is not None else wish)
+        if agreed == ERROR:
+            if error is not None:
+                raise error
+            raise RuntimeError("[efficio] another GPU process failed; see its error above")
+        return self._session.apply(agreed)
 
     @property
     def should_stop(self):
@@ -545,7 +700,10 @@ class Run:
 
     # ---------- reporting ----------
     def report(self):
-        """Print the end-of-run report: progress, time split, GPU use and tips."""
+        """Print the end-of-run report: progress, time split, GPU use and tips. With several
+        GPU processes only process 0 prints it."""
+        if not self.is_main:
+            return
         mins = self.budget.elapsed() / 60
         lines = [
             "[efficio] ---- run report ----",
@@ -566,7 +724,8 @@ class Run:
             f"  setup / training: {prof.setup_s / 60:.1f} min / {prof.train_s / 60:.1f} min "
             f"(setup {prof.setup_pct:.0f}% of total)",
             f"  data-wait       : {prof.data_wait_pct:.0f}% of training time",
-            f"  GPU utilization : {f'{util:.0f}% average' if util is not None else 'not measured'}",
+            f"  GPU utilization : {f'{util:.0f}% average' if util is not None else 'not measured'}"
+            + (" (GPU 0)" if self._dist and util is not None else ""),
         ]
         if self.hw.device == "cuda":
             lines.append(f"  GPU session used: {mins:.1f} min")

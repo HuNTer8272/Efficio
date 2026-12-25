@@ -164,6 +164,23 @@ python benchmarks/verify_oom_recovery.py
 python benchmarks/verify_oom_recovery.py --batch-size 8192                 # if the GPU has little memory
 ```
 
+## Several GPUs (Kaggle 2x T4)
+
+`verify_multi_gpu.py` checks multi-GPU training on a machine with two GPUs. All training happens in started processes, so the script itself never uses CUDA. It prints PASS or FAIL for:
+
+- `efficio.launch()` training on both GPUs
+- a 2-GPU run ending with the same number of steps and a final loss within 0.05 of a 1-GPU run (small CNN on synthetic images, GPULoader, mixed precision)
+- a budget stop in the middle of an epoch that runs out in one process only, with both processes stopping at the same step and process 0 writing one checkpoint
+- a resume of that checkpoint on one GPU that finishes at the right step with a final loss within 0.05 of the unbroken 1-GPU run
+- 2 GPUs being faster than 1 (ResNet-18, CIFAR stem, GPULoader)
+
+It also prints the measured epochs per hour for one GPU, two GPUs (DDP) and `nn.DataParallel`.
+
+```bash
+python benchmarks/verify_multi_gpu.py            # Kaggle: Accelerator "GPU T4 x2"
+python benchmarks/verify_multi_gpu.py --quick    # fewer samples and epochs
+```
+
 ## Results
 
 Each run writes a JSON file to `benchmarks/results/`, named `{run}_{platform}_{timestamp}.json`. Commit these files so the whole team can compare results across platforms. Only report numbers that came from a real run.

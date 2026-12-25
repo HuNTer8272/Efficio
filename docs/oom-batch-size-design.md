@@ -389,7 +389,7 @@ fragmentation. Setting it changes the process's environment, so the proposal is 
 the troubleshooting guide only.
 
 **Q9. Adapters and DDP.** `transformers.Trainer` and Lightning own their forward pass, so this
-method does not apply to them. With DDP (also planned for 0.3.0), all ranks must agree on the
+method does not apply to them. With DDP (now planned for 0.3.2), all ranks must agree on the
 size and on a retry. The DDP design has to cover it; until then `backward_batch()` raises with
 more than one process.
 

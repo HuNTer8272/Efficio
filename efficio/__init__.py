@@ -9,6 +9,9 @@ for x, y in run.loop(loader, epochs=20):
     run.backward(loss)
     run.step()
 run.report()
+
+Several GPUs (Kaggle 2x T4): put the code above in a function train() and call
+efficio.launch(train).
 """
 
 from importlib.metadata import PackageNotFoundError
@@ -21,6 +24,7 @@ from .run import Run
 from .speed import gpu_augment
 from .speed.gpu_augment import on_inputs
 from .speed.gpu_data import GPULoader
+from .speed.multigpu import launch
 
 try:
     __version__ = _version("efficio")  # the version in pyproject.toml, once installed
@@ -29,6 +33,7 @@ except PackageNotFoundError:  # running from a source tree that isn't installed
 
 __all__ = [
     "Run",
+    "launch",
     "GPULoader",
     "ImageCache",
     "CachedImageDataset",

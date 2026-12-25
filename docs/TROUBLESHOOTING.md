@@ -9,6 +9,7 @@ Common problems with Efficio 0.2.x and 0.3.x, what causes them and what to do. E
 - [Resuming on a machine with a different number of GPUs](#resuming-on-a-machine-with-a-different-number-of-gpus)
 - [The Colab runtime did not shut down after run.report()](#the-colab-runtime-did-not-shut-down-after-runreport)
 - [Hugging Face Trainer and Lightning callbacks](#hugging-face-trainer-and-lightning-callbacks)
+- [Training on several GPUs](#training-on-several-gpus)
 - [Out of memory during training](#out-of-memory-during-training)
 - [pip install problems with the hub extra](#pip-install-problems-with-the-hub-extra)
 - [Other storage errors](#other-storage-errors)
@@ -70,7 +71,7 @@ Runs with the same parameter names and shapes and the same optimizer type have t
 
 For other cases (for example 1 GPU to 2 GPUs), this is based on reading the code and on a unit test with a mocked GPU count, not on a test on real hardware: `_set_rng_state` in `efficio/checkpoint/manager.py` restores the CUDA random-number states one GPU at a time, for as many GPUs as both machines have (it does not use `torch.cuda.set_rng_state_all`, which failed on fewer GPUs). Efficio trains on GPU 0.
 
-**What it doesn't handle:** Efficio uses one GPU. It does not split training over several GPUs. Using both Kaggle T4 GPUs is on the roadmap.
+**Training on several GPUs** (0.3.2, `efficio.launch`): process 0 saves the random states of every process. A resume with the same number of GPUs restores each one; with a different number the batches are the same but random draws such as dropout differ. See [Training on several GPUs](#training-on-several-gpus).
 
 **If it still fails:**
 - `IndexError` while restoring CUDA random states: before 0.2.0, resuming a checkpoint from a machine with more GPUs on one with fewer failed this way. Upgrade to 0.2.0 or later.
@@ -104,6 +105,23 @@ For other cases (for example 1 GPU to 2 GPUs), this is based on reading the code
 | `SIGTERMException` raised by `trainer.fit()` | Lightning raises it after a shutdown signal. Efficio has saved first; run the same code again to resume. |
 
 The budget stop with the callbacks is approximate: Efficio checks the budget after each optimizer step and asks the framework to stop, so a long evaluation after that point isn't covered. If you evaluate rarely but for a long time, raise the safety margin (default 600 seconds): `efficio_cb.budget.safety_margin_seconds = 1200` (from 0.3.1 on; with `Run` it is `run.budget.safety_margin_seconds`).
+
+## Training on several GPUs
+
+New in 0.3.2 (`efficio.launch(train)` or `torchrun`), verified on Kaggle 2x T4.
+
+| Message or symptom | Cause and what to do |
+|---|---|
+| `launch() can't start one process per GPU: CUDA was already used in this notebook` | A cell used the GPU before `launch()`, and a process that has used CUDA can't be forked safely. Restart the kernel and run `launch()` before any cell that moves something to the GPU. Creating the model or data on the CPU outside `train()` is fine. |
+| `launch() with several GPUs needs Linux` | Starting one process per GPU from a notebook needs Linux (Kaggle). On Windows and macOS, train on one GPU. |
+| `launch() was called inside a process that is already one of several` | The script is already started by `torchrun` (or by `launch()`). Call `train()` directly. |
+| `note: training on 1 of 2 GPUs` | A plain `Run` uses one GPU. Put the training code in `train()` and call `efficio.launch(train)`. |
+| `batch_size ... is smaller than the number of GPU processes` | Each GPU needs at least one sample per batch. Use a batch size of at least the number of GPUs. |
+| `multi-GPU training supports shuffle=True or shuffle=False, not a custom sampler`, or the messages about `batch_sampler` and `IterableDataset` | Every GPU must cut the same batches from the same order, which Efficio can only guarantee for a plain DataLoader or a GPULoader. |
+| `another GPU process failed; see its error above` | Another process raised an error (for example a failed checkpoint save in process 0); look for its message above this one. All processes stop instead of waiting for each other. |
+| `Expected to have finished reduction in the prior iteration` (a PyTorch error) | Some parameters were not used in the forward pass, which DistributedDataParallel doesn't allow by default. Make sure every parameter takes part, or remove the unused ones. |
+| Training seems stuck at the start of `launch()` | Output of the started processes can take a moment to appear in a notebook. If nothing happens for minutes, the processes may be waiting for each other: check that every process calls the same Efficio functions (`run.save()` must be called by all of them, not only by process 0). |
+| `backward_batch() supports one training process` | Out-of-memory recovery doesn't work with several GPUs yet; use `run.autocast()` and `run.backward()`. |
 
 ## Out of memory during training
 
