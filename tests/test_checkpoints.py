@@ -319,6 +319,103 @@ def test_signature_of_a_frozen_tensor_over_16_million_elements():
     assert cm.tensor_signature(small)["sample_sha1"] == before
 
 
+def test_frozen_signature_totals_are_computed_once_and_redone_after_a_change(tmp_path, monkeypatch):
+    model, opt = _frozen_backbone()
+    calls = []
+    real = cm._total
+    monkeypatch.setattr(cm, "_total", lambda flat: calls.append(flat.numel()) or real(flat))
+    mgr = CheckpointManager(str(tmp_path), trainable_only=True)
+    mgr.save(TrainState(step=1), model, opt)
+    first = len(calls)
+    assert first == 4  # the four frozen tensors
+    mgr.save(TrainState(step=2), model, opt)
+    assert len(calls) == first  # cached: no new pass over the frozen weights
+    with torch.no_grad():
+        model[0][0].weight.add_(1.0)  # an in-place change bumps the version counter
+    mgr.save(TrainState(step=3), model, opt)
+    assert len(calls) == first + 1
+
+
+def test_frozen_weight_changed_in_place_is_refused_at_resume(tmp_path):
+    model, opt = _frozen_backbone()
+    mgr = CheckpointManager(str(tmp_path), trainable_only=True)
+    mgr.save(TrainState(step=1), model, opt)  # also caches the totals
+    with torch.no_grad():
+        model[0][0].bias.mul_(3.0)
+    with pytest.raises(CheckpointMismatchError, match="0.0.bias"):
+        mgr.load(model, opt)
+
+
+def test_tied_frozen_weight_is_checked_under_both_names_and_not_saved(tmp_path):
+    torch.manual_seed(0)
+    emb = nn.Embedding(50, 16)
+    head = nn.Linear(16, 50, bias=False)
+    head.weight = emb.weight  # tied, as in GPT-2 / Qwen2.5-0.5B
+    emb.weight.requires_grad_(False)
+    model = nn.ModuleDict({"emb": emb, "adapter": nn.Linear(16, 16), "head": head})
+    opt = torch.optim.SGD(model["adapter"].parameters(), lr=0.1)
+    mgr = CheckpointManager(str(tmp_path), trainable_only=True)
+    path = mgr.save(TrainState(step=1), model, opt)
+    ck = torch.load(path, weights_only=False)
+    assert set(ck["model"]) == {"adapter.weight", "adapter.bias"}
+    assert set(ck["meta"]["frozen"]) == {"emb.weight", "head.weight"}
+    assert mgr.load(model, opt)["step"] == 1
+
+
+class _FakeQuantLinear(nn.Module):
+    """Stores extra quantization state next to its frozen weight in the state dict, the way
+    bitsandbytes' 4-bit layers do ("weight.absmax", "weight.quant_map")."""
+
+    def __init__(self):
+        super().__init__()
+        self.weight = nn.Parameter(torch.randint(0, 255, (64,), dtype=torch.uint8), False)
+        self.absmax = torch.rand(4)
+
+    def _save_to_state_dict(self, destination, prefix, keep_vars):
+        super()._save_to_state_dict(destination, prefix, keep_vars)
+        destination[prefix + "weight.absmax"] = self.absmax
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        if prefix + "weight.absmax" in state_dict:
+            self.absmax = state_dict.pop(prefix + "weight.absmax")
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
+
+
+def test_quantization_state_of_a_frozen_weight_is_checked_not_saved(tmp_path):
+    model = nn.ModuleDict({"base": _FakeQuantLinear(), "lora": nn.Linear(4, 4)})
+    opt = torch.optim.SGD(model["lora"].parameters(), lr=0.1)
+    mgr = CheckpointManager(str(tmp_path), trainable_only=True)
+    path = mgr.save(TrainState(step=1), model, opt)
+    ck = torch.load(path, weights_only=False)
+    assert set(ck["model"]) == {"lora.weight", "lora.bias"}
+    assert set(ck["meta"]["frozen"]) == {"base.weight", "base.weight.absmax"}
+    assert mgr.load(model, opt)["step"] == 1
+    model["base"].absmax = model["base"].absmax * 2  # another quantization of the base
+    with pytest.raises(CheckpointMismatchError, match="base.weight.absmax"):
+        mgr.load(model, opt)
+
+
+def test_light_mode_keeps_an_8bit_optimizer_state_exact():
+    """bitsandbytes' 8-bit Adam keeps uint8 moments plus float32 block scales (absmax):
+    the scales must not be quantized a second time."""
+    g = torch.Generator().manual_seed(0)
+    bnb_like = {
+        "step": torch.tensor(5.0),
+        "state1": torch.randint(0, 255, (4096,), dtype=torch.uint8, generator=g),
+        "state2": torch.randint(0, 255, (4096,), dtype=torch.uint8, generator=g),
+        "absmax1": torch.rand(2048, generator=g),
+        "absmax2": torch.rand(2048, generator=g),
+        "qmap1": torch.rand(256, generator=g),
+    }
+    adam = {"step": torch.tensor(5.0), "exp_avg": torch.randn(4096, generator=g)}
+    adam["exp_avg_sq"] = adam["exp_avg"] ** 2
+    sd = {"state": {0: bnb_like, 1: adam}, "param_groups": [{"params": [0, 1], "eps": 1e-8}]}
+    decoded = decode_optimizer(encode_optimizer(sd))
+    for key, t in bnb_like.items():
+        assert torch.equal(decoded["state"][0][key], t), key
+    assert not torch.equal(decoded["state"][1]["exp_avg_sq"], adam["exp_avg_sq"])  # still 8-bit
+
+
 def test_trainable_only_refuses_different_frozen_weights(tmp_path):
     model, opt = _frozen_backbone(seed=0)
     _step(model, opt)

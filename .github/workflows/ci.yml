@@ -22,8 +22,9 @@ jobs:
       - name: Install CPU-only PyTorch
         run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - name: Install Efficio with dev tools and the framework extras
-        # transformers and lightning, so the adapter tests run here (they skip elsewhere)
-        run: pip install -e ".[dev,hf,lightning]"
+        # transformers, lightning and peft, so the adapter and LoRA tests run here (they skip
+        # elsewhere). peft is a test dependency only: Efficio never imports it.
+        run: pip install -e ".[dev,hf,lightning]" peft
       - name: Lint
         run: ruff check .
       - name: Format check

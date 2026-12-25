@@ -98,6 +98,15 @@ def _quantizable(t):
     return torch.is_tensor(t) and t.is_floating_point() and t.numel() >= MIN_QUANT_NUMEL
 
 
+def _already_quantized(entries):
+    """An 8-bit optimizer (bitsandbytes' Adam8bit, paged_adamw_8bit) keeps its moments as
+    8-bit integers plus float32 block scales (absmax). Quantizing those scales again would
+    put every block slightly off after a resume, for almost no saving."""
+    return any(
+        torch.is_tensor(t) and t.dtype in (torch.uint8, torch.int8) for t in entries.values()
+    )
+
+
 def encode_optimizer(opt_state_dict):
     """Optimizer state_dict with large float state tensors quantized to 8 bits."""
     eps_of = {}
@@ -106,6 +115,9 @@ def encode_optimizer(opt_state_dict):
             eps_of[pid] = float(group.get("eps", 1e-8) or 1e-8)
     state = {}
     for pid, entries in opt_state_dict.get("state", {}).items():
+        if _already_quantized(entries):
+            state[pid] = entries  # an 8-bit optimizer's own state: stored as it is
+            continue
         enc = {}
         for key, t in entries.items():
             if key in _SQRT_KEYS and _quantizable(t):

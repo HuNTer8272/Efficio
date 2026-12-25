@@ -21,7 +21,7 @@ import lightning.pytorch as pl
 from lightning.pytorch.plugins.io import TorchCheckpointIO
 
 from ..checkpoint import CheckpointManager
-from ..checkpoint.manager import _rng_state, _set_rng_state, _to_cpu, tensor_signature
+from ..checkpoint.manager import _rng_state, _set_rng_state, _to_cpu, frozen_signatures
 from ._base import AdapterBase, unwrap_optimizer
 
 _FILE = re.compile(r"ckpt_step\d+\.pt$")
@@ -233,10 +233,9 @@ class EfficioCheckpointIO(TorchCheckpointIO):
         ckpt = cb.ckpt
         rest = {k: v for k, v in checkpoint.items() if k not in ("state_dict", "optimizer_states")}
         model_sd = checkpoint.get("state_dict", {})
-        frozen = set()
+        frozen_sig = {}
         if ckpt.trainable_only and cb._module is not None:
-            frozen = {n for n, p in cb._module.named_parameters() if not p.requires_grad}
-        frozen_sig = {k: tensor_signature(model_sd[k]) for k in sorted(frozen) if k in model_sd}
+            frozen_sig = frozen_signatures(cb._module, model_sd)
         optimizers = list(checkpoint.get("optimizer_states") or [])
         payload = {
             "train_state": cb.state.to_dict(),
