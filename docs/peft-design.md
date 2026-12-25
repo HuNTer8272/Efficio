@@ -141,6 +141,12 @@ README and features.md say "Available" only after this check passes, with its me
 - **P3:** state-dict entries whose key starts with a frozen parameter's name plus `.` are
   signed and not saved. `Run.prepare()` leaves a model in place when it has an
   `hf_device_map` or a parameter whose class is named `Params4bit` or `Int8Params`.
+- **Found on the Colab T4: biases cast in place.** bitsandbytes' 4-bit layers set
+  `bias.data = bias.data.to(x.dtype)` at the first forward pass, so the saved signatures of
+  the frozen q/k/v biases were fp16 while a freshly loaded model's biases are fp32, and the
+  resume was refused. When the dtypes differ, the current tensor is now cast to the saved
+  dtype and compared again: the same weights in another precision pass, other weights are
+  still refused.
 - **P4:** a parameter whose optimizer state holds a `uint8` or `int8` tensor is stored as is.
 - **Export:** no new API; `model.save_pretrained()` is documented and tested.
 - **Q1:** `Run` and `HFTrainerCallback` in `verify_peft.py`; Lightning shares the signature code

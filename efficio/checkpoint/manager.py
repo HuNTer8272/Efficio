@@ -256,6 +256,19 @@ def _same_signature(a, b):
     return math.isclose(a["sum"], b["sum"], rel_tol=1e-6, abs_tol=1e-6)
 
 
+def _same_in_saved_dtype(saved, t):
+    """True if t, cast to the dtype a signature was saved with, has that signature. Some
+    layers change a frozen tensor's dtype in place during training: bitsandbytes' 4-bit
+    layers cast their bias to the compute dtype (fp32 -> fp16) at the first forward pass, so a
+    freshly loaded model has the same weights in another dtype than the saved signature."""
+    dtype = getattr(torch, saved["dtype"], None)
+    if not (isinstance(dtype, torch.dtype) and dtype.is_floating_point and t.is_floating_point()):
+        return False
+    if dtype == t.dtype or list(t.shape) != saved["shape"]:
+        return False
+    return _same_signature(saved, tensor_signature(t.detach().to(dtype)))
+
+
 class CheckpointManager:
     """Saves and loads full training checkpoints in one folder, keeping the newest
     `keep_last` files. Every save is atomic."""
@@ -580,7 +593,7 @@ class CheckpointManager:
                 now = tensor_signature(param, cache=True)
             else:
                 now = tensor_signature(current[name])
-            if not _same_signature(saved, now):
+            if not _same_signature(saved, now) and not _same_in_saved_dtype(saved, current[name]):
                 problems.append(f"{name}: different weights, shape or dtype")
         if problems:
             shown = "; ".join(problems[:5]) + (

@@ -395,6 +395,37 @@ def test_quantization_state_of_a_frozen_weight_is_checked_not_saved(tmp_path):
         mgr.load(model, opt)
 
 
+class _CastsBiasLinear(nn.Linear):
+    """Casts its frozen bias to the input dtype in place at the first forward pass, as
+    bitsandbytes' 4-bit layers do (fp32 after loading, fp16 once training has started)."""
+
+    def forward(self, x):
+        if self.bias.dtype != x.dtype:
+            self.bias.data = self.bias.data.to(x.dtype)
+        return nn.functional.linear(x, self.weight.to(x.dtype), self.bias)
+
+
+def _casting_model(seed=0):
+    torch.manual_seed(seed)
+    base = _CastsBiasLinear(8, 8)
+    base.requires_grad_(False)
+    model = nn.ModuleDict({"base": base, "lora": nn.Linear(8, 8)})
+    return model, torch.optim.SGD(model["lora"].parameters(), lr=0.1)
+
+
+def test_frozen_bias_cast_in_place_during_training_still_resumes(tmp_path):
+    model, opt = _casting_model()
+    model["base"](torch.randn(2, 8, dtype=torch.float64))  # bias: float32 -> float64
+    mgr = CheckpointManager(str(tmp_path), trainable_only=True)
+    path = mgr.save(TrainState(step=1), model, opt)
+    assert torch.load(path, weights_only=False)["meta"]["frozen"]["base.bias"]["dtype"] == "float64"
+    fresh, fresh_opt = _casting_model()  # freshly loaded: bias still float32
+    assert mgr.load(fresh, fresh_opt)["step"] == 1
+    other, other_opt = _casting_model(seed=5)  # other weights are still refused
+    with pytest.raises(CheckpointMismatchError, match="base"):
+        mgr.load(other, other_opt)
+
+
 def test_light_mode_keeps_an_8bit_optimizer_state_exact():
     """bitsandbytes' 8-bit Adam keeps uint8 moments plus float32 block scales (absmax):
     the scales must not be quantized a second time."""
