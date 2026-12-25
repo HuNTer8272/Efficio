@@ -1,5 +1,6 @@
 """Checkpoint modes, trainable-only saving and background saves. CPU only."""
 
+import hashlib
 import os
 import random
 import threading
@@ -302,6 +303,20 @@ def test_trainable_only_much_smaller_and_resumes(tmp_path):
     assert mgr.load(fresh, fresh_opt)["step"] == 3
     for a, b in zip(model.parameters(), fresh.parameters()):
         assert torch.equal(a, b)
+
+
+def test_signature_of_a_frozen_tensor_over_16_million_elements():
+    """float32 linspace rounds the last index past the end from 2**24 + 4 elements on (a
+    LLaMA embedding has 131M): the signature must not raise IndexError."""
+    big = torch.zeros(2**24 + 4, dtype=torch.uint8)
+    big[-1] = 7
+    sig = cm.tensor_signature(big)
+    assert sig["shape"] == [2**24 + 4] and sig["sum"] == 7
+    # Tensors that worked before keep their signature, so old checkpoints still resume.
+    small = torch.arange(10_000, dtype=torch.float32)
+    idx = torch.linspace(0, 9_999, steps=cm._SIGNATURE_SAMPLE).long()
+    before = hashlib.sha1(small[idx].numpy().view("uint8").tobytes()).hexdigest()
+    assert cm.tensor_signature(small)["sample_sha1"] == before
 
 
 def test_trainable_only_refuses_different_frozen_weights(tmp_path):

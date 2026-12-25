@@ -4,6 +4,10 @@ All notable changes to Efficio are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- Trainable-only checkpoints (`save_trainable_only="auto"`, the default) of a model with a frozen tensor of more than about 16.7 million elements, such as the embedding of a 7B language model, failed to save with an `IndexError`. Checkpoints written before keep their frozen-weight signatures and still resume.
+
 ## [0.3.2] - 2026-12-24
 
 ### Added
