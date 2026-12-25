@@ -43,6 +43,20 @@ from .speed.multigpu import ERROR, Distributed, reseed, shard_loader
 _END = object()
 
 
+_QUANTIZED_PARAMS = ("Params4bit", "Int8Params")  # bitsandbytes, matched by name: never imported
+
+
+def _already_placed(model):
+    """Why prepare() must not call model.to(): the model was loaded with a device_map
+    (transformers places it, and may refuse .to()), or it holds bitsandbytes-quantized
+    weights, which .to() can't move or would re-quantize. None for ordinary models."""
+    if getattr(model, "hf_device_map", None):
+        return "it was loaded with a device_map"
+    if any(type(p).__name__ in _QUANTIZED_PARAMS for p in model.parameters()):
+        return "it has 8-bit or 4-bit (bitsandbytes) weights"
+    return None
+
+
 def _move(obj, device, channels_last=False):
     if torch.is_tensor(obj):
         if channels_last and obj.dim() == 4 and obj.is_floating_point():
@@ -278,8 +292,14 @@ class Run:
     # ---------- setup ----------
     def prepare(self, model, optimizer, scheduler=None):
         """Move the model to the device, apply channels_last if chosen and resume from the
-        latest checkpoint. Returns (model, optimizer)."""
-        self.model = model.to(self.device)
+        latest checkpoint. Returns (model, optimizer). A model loaded with a device_map or
+        quantized with bitsandbytes (QLoRA) is already placed and is left where it is."""
+        placed = _already_placed(model)
+        if placed:
+            self.model = model
+            self._log(f"[efficio] model left where it is: {placed}")
+        else:
+            self.model = model.to(self.device)
         self.optimizer, self.scheduler = optimizer, scheduler
         if self._dist:
             self._prepare_batchnorm()

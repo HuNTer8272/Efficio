@@ -181,6 +181,24 @@ python benchmarks/verify_multi_gpu.py            # Kaggle: Accelerator "GPU T4 x
 python benchmarks/verify_multi_gpu.py --quick    # fewer samples and epochs
 ```
 
+## LoRA and QLoRA (Colab T4)
+
+`verify_peft.py` fine-tunes `Qwen/Qwen2.5-0.5B` (ungated, no token needed) on this repository's own docs in three setups: fp16 LoRA with `Run`, 4-bit QLoRA with `PagedAdamW8bit` and light checkpoints, and fp16 LoRA with the Hugging Face Trainer callback. Each is trained unbroken, stopped by the time budget mid-epoch, and resumed. It prints PASS or FAIL for:
+
+- the budget stop step and the resume finishing at the right step
+- only adapter tensors in the checkpoint, and the checkpoint under 5% of the full model state
+- the resumed run's evaluation loss within 0.05 of the unbroken run
+- a save needing under 256 MB of extra GPU memory
+- the 4-bit model being left in place by `run.prepare()`
+
+It also prints the checkpoint and full model sizes, and the save time with and without the cached checks of the frozen base weights.
+
+```bash
+pip install peft bitsandbytes "efficio[hf]"
+python benchmarks/verify_peft.py              # Colab: Runtime > Change runtime type > T4 GPU
+python benchmarks/verify_peft.py --quick      # tiny random GPT-2 on CPU, no QLoRA
+```
+
 ## Results
 
 Each run writes a JSON file to `benchmarks/results/`, named `{run}_{platform}_{timestamp}.json`. Commit these files so the whole team can compare results across platforms. Only report numbers that came from a real run.
@@ -188,4 +206,3 @@ Each run writes a JSON file to `benchmarks/results/`, named `{run}_{platform}_{t
 ## Planned next
 
 - A DistilBERT fine-tune
-- A small LoRA run

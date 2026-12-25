@@ -28,6 +28,7 @@ import os
 import random
 import threading
 import time
+import weakref
 
 import torch
 
@@ -43,6 +44,9 @@ except ImportError:  # numpy is optional
 FORMAT_VERSION = 3
 MODES = ("exact", "light", "smallest")
 _SIGNATURE_SAMPLE = 4096  # elements hashed per frozen tensor
+_SUM_CHUNK = 1 << 22  # elements summed at a time in float64 (32 MB)
+_TOTALS = {}  # id(frozen parameter) -> (weakref, state, total); see _cached_total
+_TOTALS_LIMIT = 4096
 
 
 class CheckpointMismatchError(RuntimeError):
@@ -158,21 +162,54 @@ def _tensor_bytes(obj):
     return 0
 
 
-def tensor_signature(t):
+def _total(flat):
+    """The sum of all elements: exact for integers, float64 for floats. Floats are summed in
+    chunks, so the extra memory is one chunk, not a float64 copy of the whole tensor (1 GB for
+    a 7B model's embedding). It differs from a one-pass sum only by rounding."""
+    if flat.is_complex():
+        return float(flat.double().sum().item())
+    if not flat.is_floating_point():
+        return int(flat.sum())
+    acc = torch.zeros((), dtype=torch.float64, device=flat.device)
+    for chunk in flat.split(_SUM_CHUNK):
+        acc += chunk.sum(dtype=torch.float64)
+    return float(acc.item())
+
+
+def _cached_total(param, flat):
+    """_total of a frozen parameter, computed once per run: the full pass over a large base
+    model's weights is the slow part of a save. The cached value is used only while the
+    parameter is the same object with the same storage, shape, dtype and version counter
+    (PyTorch bumps it on every in-place change)."""
+    state = (param._version, flat.data_ptr(), tuple(flat.shape), flat.dtype, str(flat.device))
+    hit = _TOTALS.get(id(param))
+    if hit is not None and hit[0]() is param and hit[1] == state:
+        return hit[2]
+    total = _total(flat)
+    if len(_TOTALS) >= _TOTALS_LIMIT:  # drop parameters that no longer exist
+        for key in [k for k, v in _TOTALS.items() if v[0]() is None]:
+            del _TOTALS[key]
+    _TOTALS[id(param)] = (weakref.ref(param), state, total)
+    return total
+
+
+def tensor_signature(t, cache=False):
     """Shape, dtype, total and a hash of evenly spaced elements: cheap to compute, and any
-    real change of the weights (another pretrained model, a different init) changes it."""
+    real change of the weights (another pretrained model, a different init) changes it.
+    cache=True (for a model's frozen parameters) reuses the total from an earlier call; the
+    sampled hash is always recomputed."""
+    original = t
     t = t.detach()
     flat = t.reshape(-1)
     n = flat.numel()
     if n:
         idx = torch.linspace(0, n - 1, steps=min(n, _SIGNATURE_SAMPLE), device=flat.device).long()
+        # float32 linspace rounds n - 1 up past the end for tensors over ~16.7M elements;
+        # clamping keeps every signature that was computable before unchanged.
+        idx.clamp_(max=n - 1)
         sample = flat[idx].contiguous().cpu()
         digest = hashlib.sha1(sample.view(torch.uint8).numpy().tobytes()).hexdigest()
-        total = (
-            float(flat.double().sum().item())
-            if (flat.is_floating_point() or flat.is_complex())
-            else int(flat.sum())
-        )
+        total = _cached_total(original, flat) if cache else _total(flat)
     else:
         digest, total = "", 0.0
     return {
@@ -181,6 +218,30 @@ def tensor_signature(t):
         "sample_sha1": digest,
         "sum": total,
     }
+
+
+def _frozen_params(model):
+    """Frozen parameters under every name they have: a weight tied to another (an embedding
+    shared with the output layer) is listed under both names, as in state_dict()."""
+    return {n: p for n, p in model.named_parameters(remove_duplicate=False) if not p.requires_grad}
+
+
+def frozen_signatures(model, state_dict=None):
+    """{state-dict key: signature} of the model's frozen state, which trainable-only
+    checkpoints check instead of saving: the frozen parameters (tied names included), and the
+    state-dict entries that belong to one of them, such as the quantization state
+    bitsandbytes stores next to a 4-bit weight ("...weight.absmax", "...weight.quant_map").
+    state_dict: the model's state dict if already at hand."""
+    params = _frozen_params(model)
+    if not params:
+        return {}
+    sd = model.state_dict() if state_dict is None else state_dict
+    sigs = {n: tensor_signature(p, cache=True) for n, p in sorted(params.items()) if n in sd}
+    prefixes = tuple(n + "." for n in params)
+    for key in sorted(sd):
+        if key not in sigs and key.startswith(prefixes) and torch.is_tensor(sd[key]):
+            sigs[key] = tensor_signature(sd[key])
+    return sigs
 
 
 def checkpoint_step(path):
@@ -193,6 +254,19 @@ def _same_signature(a, b):
     if (a["shape"], a["dtype"], a["sample_sha1"]) != (b["shape"], b["dtype"], b["sample_sha1"]):
         return False
     return math.isclose(a["sum"], b["sum"], rel_tol=1e-6, abs_tol=1e-6)
+
+
+def _same_in_saved_dtype(saved, t):
+    """True if t, cast to the dtype a signature was saved with, has that signature. Some
+    layers change a frozen tensor's dtype in place during training: bitsandbytes' 4-bit
+    layers cast their bias to the compute dtype (fp32 -> fp16) at the first forward pass, so a
+    freshly loaded model has the same weights in another dtype than the saved signature."""
+    dtype = getattr(torch, saved["dtype"], None)
+    if not (isinstance(dtype, torch.dtype) and dtype.is_floating_point and t.is_floating_point()):
+        return False
+    if dtype == t.dtype or list(t.shape) != saved["shape"]:
+        return False
+    return _same_signature(saved, tensor_signature(t.detach().to(dtype)))
 
 
 class CheckpointManager:
@@ -258,14 +332,9 @@ class CheckpointManager:
     def _build_payload(self, train_state, model, optimizer, scheduler, scaler, extra):
         """The full-precision payload of the live objects, before any mode encoding. The
         state dicts hold the live tensors; _save_payload copies them when it has to."""
-        frozen = (
-            {n for n, p in model.named_parameters() if not p.requires_grad}
-            if self.trainable_only
-            else set()
-        )
-        model_sd = {k: v for k, v in model.state_dict().items() if k not in frozen}
-        full_sd = model.state_dict() if frozen else None
-        frozen_sig = {k: tensor_signature(full_sd[k]) for k in sorted(frozen) if k in full_sd}
+        full_sd = model.state_dict()
+        frozen_sig = frozen_signatures(model, full_sd) if self.trainable_only else {}
+        model_sd = {k: v for k, v in full_sd.items() if k not in frozen_sig}
         return {
             "train_state": train_state.to_dict(),
             "model": model_sd,
@@ -275,7 +344,7 @@ class CheckpointManager:
             "rng": _rng_state(),
             "extra": dict(extra or {}),
             "meta": {
-                "trainable_only": bool(frozen),
+                "trainable_only": bool(frozen_sig),
                 "frozen": frozen_sig,
                 "fingerprint": self.fingerprint,
             },
@@ -513,11 +582,18 @@ class CheckpointManager:
         """Raise CheckpointMismatchError if the model's frozen parameters differ from the
         signatures a trainable-only checkpoint was saved with."""
         current = model.state_dict()
+        params = _frozen_params(model)
         problems = []
         for name, saved in frozen.items():
             if name not in current:
                 problems.append(f"{name}: not in the model")
-            elif not _same_signature(saved, tensor_signature(current[name])):
+                continue
+            param = params.get(name)  # frozen parameters: the total is cached for later saves
+            if param is not None:
+                now = tensor_signature(param, cache=True)
+            else:
+                now = tensor_signature(current[name])
+            if not _same_signature(saved, now) and not _same_in_saved_dtype(saved, current[name]):
                 problems.append(f"{name}: different weights, shape or dtype")
         if problems:
             shown = "; ".join(problems[:5]) + (

@@ -80,8 +80,8 @@ Every feature, with what has been verified on a GPU and what has not, is in the 
 
 ## Roadmap
 
-- **Released:** 0.3.2 (training on both of Kaggle's T4 GPUs), 0.3.1 (out-of-memory recovery), 0.3.0 (Hugging Face Trainer and Lightning callbacks), 0.2.x (cross-platform resume, checkpoint modes, storage, Colab auto-shutdown), 0.1.0 (budget stop, exact resume, mixed precision, GPULoader, ImageCache, report). See the [changelog](https://github.com/HuNTer8272/Efficio/blob/main/CHANGELOG.md).
-- **Next, one feature per release:** 0.3.3 LoRA/PEFT adapter checkpoints, 0.3.4 continue a run that was trained without Efficio.
+- **Released:** 0.3.3 (LoRA and QLoRA fine-tuning), 0.3.2 (training on both of Kaggle's T4 GPUs), 0.3.1 (out-of-memory recovery), 0.3.0 (Hugging Face Trainer and Lightning callbacks), 0.2.x (cross-platform resume, checkpoint modes, storage, Colab auto-shutdown), 0.1.0 (budget stop, exact resume, mixed precision, GPULoader, ImageCache, report). See the [changelog](https://github.com/HuNTer8272/Efficio/blob/main/CHANGELOG.md).
+- **Next, one feature per release:** 0.3.4 continue a run that was trained without Efficio.
 - **Later, not planned in detail:** quota awareness, notifications, safe `torch.compile` support, streaming-dataset resume, a command-line interface, TensorFlow/Keras support.
 
 ## Contributing
