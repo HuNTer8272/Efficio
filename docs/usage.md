@@ -276,3 +276,29 @@ efficio_cb.report()
 - **Checked on a Colab T4** (`benchmarks/verify_adapters.py`, fp16, single runs, 12/12 checks): both stopped at step 193 of 384 and finished at step 384 after resuming. Final loss gap to an uninterrupted run: 0.0000 with the Hugging Face Trainer, 0.0050 with Lightning (limit 0.05).
 - **Versions:** tested with transformers 4.57 and 5.26, and Lightning 2.5 and 2.6 (`lightning.pytorch`; the older `pytorch_lightning` package isn't supported yet).
 - **One process only.** One process using DataParallel (as on Kaggle's 2x T4) is allowed, but the callbacks haven't been checked there yet; multi-process training (`torchrun`, `strategy="ddp"`) is refused for now.
+
+## LoRA and QLoRA fine-tuning
+
+New in 0.3.3, needs GPU verification. Efficio works with [peft](https://github.com/huggingface/peft) models through `Run` and through `HFTrainerCallback` (TRL's `SFTTrainer` is a `Trainer`, so the callback works there too). Nothing changes in your code; Efficio never imports peft.
+
+```python
+from peft import LoraConfig, get_peft_model
+from transformers import AutoModelForCausalLM
+
+base = AutoModelForCausalLM.from_pretrained("Qwen/Qwen2.5-0.5B", dtype=torch.float16)
+model = get_peft_model(base, LoraConfig(r=8, target_modules=["q_proj", "v_proj"]))
+optimizer = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=2e-4)
+
+run = efficio.Run(budget="2h", storage="hf://user/repo")
+model, optimizer = run.prepare(model, optimizer)
+# ... the usual run.loop / run.autocast / run.backward / run.step ...
+model.save_pretrained("my-adapter")  # the usual PEFT adapter folder, for sharing or inference
+```
+
+- **Only the adapter is saved.** The frozen base model is checked, not saved (trainable-only checkpoints, on by default when weights are frozen). That makes a checkpoint a few MB instead of the whole model, so saving and uploading every few minutes stays cheap. On resume, Efficio checks that the base weights are the same ones and refuses otherwise.
+- **The check of the base weights is done once per run.** Later saves reuse it unless a frozen weight was changed in place. A weight shared between two layers (an embedding tied to the output layer) is checked under both names and not saved.
+- **QLoRA (4-bit or 8-bit base with bitsandbytes):** a model loaded with `quantization_config` or a `device_map` is left where it is by `run.prepare()`. The quantization state of the base (`absmax`, `quant_map`) is checked like the weights, not saved.
+- **8-bit optimizers** (`bitsandbytes.optim.PagedAdamW8bit`, `optim="paged_adamw_8bit"`) work in every checkpoint mode. Light mode stores their state as it is, because it is already 8-bit.
+- **Changing the LoRA settings** (rank, target modules) changes the trainable parameters, so Efficio treats it as a new run: with the default `resume="auto"` it moves the old checkpoints into an `other_run_<time>` folder and starts fresh.
+- **Covered by CPU tests:** a LoRA GPT-2 stopped by the budget mid-epoch and resumed gives the same weights as an unbroken run, with `Run` and with the Hugging Face Trainer (transformers 5). The GPU check is `benchmarks/verify_peft.py`.
+- Several GPUs with a quantized base model aren't supported yet.

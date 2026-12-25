@@ -1,8 +1,9 @@
 # Design: LoRA / PEFT fine-tuning (0.3.3)
 
-Status: **design, for review.** Nothing here is implemented yet except the bug fix noted in
-section 2, which is on its own branch. Each open question has a proposal; the implementation
-follows the proposals unless the review says otherwise.
+Status: **implemented for 0.3.3, needs GPU verification** (`checkpoint/manager.py`,
+`checkpoint/light.py`, `run.py`, `adapters/lightning.py`, `tests/test_peft.py`,
+`benchmarks/verify_peft.py`). The implementation follows each proposal; see "Decisions taken in
+the implementation" at the end.
 
 ## Goal
 
@@ -125,3 +126,27 @@ GPU check (benchmarks/verify_peft.py, Colab T4):
 - save time with and without the signature cache, and peak GPU memory during a save.
 
 README and features.md say "Available" only after this check passes, with its measured numbers.
+
+## Decisions taken in the implementation
+
+- **P1:** fixed by clamping the last sampled position (`fix/large-frozen-tensors`, merged here).
+- **P2:** `tensor_signature(t, cache=True)` keeps the float64 total of each frozen parameter,
+  keyed by the parameter object (weak reference), its storage pointer, shape, dtype, device and
+  `_version`. The sampled hash is recomputed on every save, so a change that slips past the
+  version counter (`p.data.copy_`) is still caught unless it avoids all 4096 sampled elements.
+  Totals are summed in chunks of 4M elements. The cache is shared with the check at resume.
+- **Found while implementing: tied weights.** `named_parameters()` lists a shared tensor once,
+  so a frozen embedding tied to the output layer was saved in full under its second name
+  (`lm_head.weight`). Frozen parameters are now collected with `remove_duplicate=False`.
+- **P3:** state-dict entries whose key starts with a frozen parameter's name plus `.` are
+  signed and not saved. `Run.prepare()` leaves a model in place when it has an
+  `hf_device_map` or a parameter whose class is named `Params4bit` or `Int8Params`.
+- **P4:** a parameter whose optimizer state holds a `uint8` or `int8` tensor is stored as is.
+- **Export:** no new API; `model.save_pretrained()` is documented and tested.
+- **Q1:** `Run` and `HFTrainerCallback` in `verify_peft.py`; Lightning shares the signature code
+  and keeps its CPU tests.
+- **Q2:** `Qwen/Qwen2.5-0.5B` for all three setups. A larger model for timing is left for a
+  later run (`--model`).
+- **Q3:** unchanged behaviour, documented in the usage guide.
+- **Q4:** `peft` is installed in the Ubuntu CI job only.
+- **Q5:** yes, the resume check fills the same cache.

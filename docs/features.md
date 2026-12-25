@@ -40,5 +40,6 @@ Back to the [README](../README.md). Details and examples are in the [usage guide
 These work and are covered by CPU tests, but haven't been confirmed on a GPU yet:
 
 - **Same data order after a resume with a shuffled DataLoader** (per-epoch seeded shuffle).
+- **LoRA and QLoRA fine-tuning with peft** (new in 0.3.3): checkpoints hold only the adapter; the frozen base model (also a 4-bit or 8-bit base, and weights tied between layers) is checked once per run instead of saved; 8-bit optimizers keep their state exactly in light mode; quantized or `device_map` models are left in place by `run.prepare()`. CPU tests show an exact mid-epoch resume with `Run` and the Hugging Face Trainer; the Colab check (`benchmarks/verify_peft.py`) hasn't been run yet. See [LoRA and QLoRA fine-tuning](usage.md#lora-and-qlora-fine-tuning).
 
 The large-image features (ImageCache, CachedImageDataset, GPU augmentation through `gpu_transform`, `evaluate_mode`) have been verified on Kaggle (Tesla T4) but not yet on Colab.
