@@ -166,6 +166,9 @@ def tensor_signature(t):
     n = flat.numel()
     if n:
         idx = torch.linspace(0, n - 1, steps=min(n, _SIGNATURE_SAMPLE), device=flat.device).long()
+        # float32 linspace rounds n - 1 up past the end for tensors over ~16.7M elements;
+        # clamping keeps every signature that was computable before unchanged.
+        idx.clamp_(max=n - 1)
         sample = flat[idx].contiguous().cpu()
         digest = hashlib.sha1(sample.view(torch.uint8).numpy().tobytes()).hexdigest()
         total = (
