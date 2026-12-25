@@ -1,4 +1,4 @@
-﻿"""LoRA fine-tuning with peft, on CPU with a tiny GPT-2 built from a config (no download).
+"""LoRA fine-tuning with peft, on CPU with a tiny GPT-2 built from a config (no download).
 The peft tests skip when peft or transformers is not installed."""
 
 import os

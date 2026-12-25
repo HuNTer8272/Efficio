@@ -4,16 +4,19 @@ All notable changes to Efficio are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-25
+
 ### Added
 
 - LoRA and QLoRA fine-tuning with peft, through `Run` and `HFTrainerCallback`. Nothing new to call: checkpoints hold only the adapter, and `model.save_pretrained()` exports it as usual.
   - The check of the frozen base weights runs once per run instead of at every save, and sums in chunks, so a save no longer needs a float64 copy of the largest frozen tensor in GPU memory.
   - A 4-bit or 8-bit (bitsandbytes) base model, or one loaded with a `device_map`, is left in place by `run.prepare()`. Its quantization state is checked like the frozen weights, not saved.
   - Light mode stores an 8-bit optimizer's state (`PagedAdamW8bit`) as it is, instead of compressing its block scales again.
-  - Covered by CPU tests; `benchmarks/verify_peft.py` checks LoRA, QLoRA and the Hugging Face Trainer on a Colab T4 and has not been run yet.
+  - Verified on a Colab T4 with Qwen2.5-0.5B (`benchmarks/verify_peft.py`, 18/18 checks): LoRA checkpoints 12.7 MB instead of 1206 MB (95x), QLoRA 7.3 MB instead of 1235 MB (170x); a budget stop mid-epoch and resume was bit-identical for fp16 LoRA with `Run`, and within 0.0001 of the unbroken run's evaluation loss for QLoRA and the Hugging Face Trainer; a save needed 32 MB of extra GPU memory instead of 1039 MB.
 
 ### Fixed
 
+- A trainable-only checkpoint of a 4-bit (bitsandbytes) model couldn't be resumed: its layers change their frozen biases from fp32 to fp16 during training, and the check of the frozen weights refused the freshly loaded fp32 ones. The same weights in another precision are now accepted.
 - Trainable-only checkpoints saved a frozen weight tied to another layer (such as an output layer sharing the embedding, as in GPT-2 and Qwen2.5) in full under its second name. It is now checked and not saved.
 
 - Trainable-only checkpoints (`save_trainable_only="auto"`, the default) of a model with a frozen tensor of more than about 16.7 million elements, such as the embedding of a 7B language model, failed to save with an `IndexError`. Checkpoints written before keep their frozen-weight signatures and still resume.
@@ -169,6 +172,7 @@ First public release.
 - On Windows and macOS, DataLoader workers are not added automatically.
 - Planned features (light checkpoints, Hub and Drive storage, automatic batch size, pre-flight check, budget planner, auto-shutdown, multi-GPU, notifications, framework adapters) are not included; their modules raise `NotImplementedError`.
 
+[0.3.3]: https://github.com/HuNTer8272/Efficio/releases/tag/v0.3.3
 [0.3.2]: https://github.com/HuNTer8272/Efficio/releases/tag/v0.3.2
 [0.3.1]: https://github.com/HuNTer8272/Efficio/releases/tag/v0.3.1
 [0.3.0]: https://github.com/HuNTer8272/Efficio/releases/tag/v0.3.0

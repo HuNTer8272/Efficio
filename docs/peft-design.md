@@ -1,6 +1,6 @@
 # Design: LoRA / PEFT fine-tuning (0.3.3)
 
-Status: **implemented for 0.3.3, needs GPU verification** (`checkpoint/manager.py`,
+Status: **implemented in 0.3.3, verified on a Colab T4 (18/18 checks)** (`checkpoint/manager.py`,
 `checkpoint/light.py`, `run.py`, `adapters/lightning.py`, `tests/test_peft.py`,
 `benchmarks/verify_peft.py`). The implementation follows each proposal; see "Decisions taken in
 the implementation" at the end.
@@ -156,3 +156,8 @@ README and features.md say "Available" only after this check passes, with its me
 - **Q3:** unchanged behaviour, documented in the usage guide.
 - **Q4:** `peft` is installed in the Ubuntu CI job only.
 - **Q5:** yes, the resume check fills the same cache.
+- **GPU result (Colab T4, Qwen2.5-0.5B, 96 blocks of 256 tokens, 2 epochs, stop at step 13 of
+  24):** LoRA 12.7 MB vs 1206 MB, resume bit-identical; QLoRA 7.3 MB vs 1235 MB, eval loss
+  2.5971 vs 2.5972 (largest LoRA weight difference 0.02, not bit-identical); HF Trainer eval
+  loss 2.6599 vs 2.6601. Save 0.20 s / 0.13 s (LoRA) and 0.30 s / 0.24 s (QLoRA) without / with
+  the cached totals; 32 MB extra GPU memory per save against 1039 MB for a one-pass float64 sum.

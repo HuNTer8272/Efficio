@@ -279,7 +279,7 @@ efficio_cb.report()
 
 ## LoRA and QLoRA fine-tuning
 
-New in 0.3.3, needs GPU verification. Efficio works with [peft](https://github.com/huggingface/peft) models through `Run` and through `HFTrainerCallback` (TRL's `SFTTrainer` is a `Trainer`, so the callback works there too). Nothing changes in your code; Efficio never imports peft.
+New in 0.3.3. Efficio works with [peft](https://github.com/huggingface/peft) models through `Run` and through `HFTrainerCallback` (TRL's `SFTTrainer` is a `Trainer`, so the callback works there too). Nothing changes in your code; Efficio never imports peft.
 
 ```python
 from peft import LoraConfig, get_peft_model
@@ -300,5 +300,6 @@ model.save_pretrained("my-adapter")  # the usual PEFT adapter folder, for sharin
 - **QLoRA (4-bit or 8-bit base with bitsandbytes):** a model loaded with `quantization_config` or a `device_map` is left where it is by `run.prepare()`. The quantization state of the base (`absmax`, `quant_map`) is checked like the weights, not saved.
 - **8-bit optimizers** (`bitsandbytes.optim.PagedAdamW8bit`, `optim="paged_adamw_8bit"`) work in every checkpoint mode. Light mode stores their state as it is, because it is already 8-bit.
 - **Changing the LoRA settings** (rank, target modules) changes the trainable parameters, so Efficio treats it as a new run: with the default `resume="auto"` it moves the old checkpoints into an `other_run_<time>` folder and starts fresh.
-- **Covered by CPU tests:** a LoRA GPT-2 stopped by the budget mid-epoch and resumed gives the same weights as an unbroken run, with `Run` and with the Hugging Face Trainer (transformers 5). The GPU check is `benchmarks/verify_peft.py`.
+- **Verified on a Colab T4.** On a Colab T4 with Qwen2.5-0.5B (`benchmarks/verify_peft.py`, 18/18 checks): fp16 LoRA checkpoints were 12.7 MB instead of the 1206 MB full model state (95x smaller), 4-bit QLoRA 7.3 MB instead of 1235 MB (170x). Stopped by the time budget mid-epoch and resumed: fp16 LoRA with `Run` bit-identical to an unbroken run; QLoRA with `PagedAdamW8bit` in light mode and LoRA with the Hugging Face Trainer within 0.0001 of the unbroken run's evaluation loss. A save needed 32 MB of extra GPU memory (a one-pass float64 check of the largest frozen tensor would have needed 1039 MB). The QLoRA resume isn't bit-identical (largest LoRA weight difference 0.02), likely because the 4-bit GPU kernels aren't fully deterministic.
+- **CPU tests:** a LoRA GPT-2 stopped by the budget mid-epoch and resumed gives the same weights as an unbroken run, with `Run` and with the Hugging Face Trainer (transformers 5).
 - Several GPUs with a quantized base model aren't supported yet.
