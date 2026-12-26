@@ -58,6 +58,8 @@ Setup, caveats and the other runs are in the [full results](https://github.com/H
 - **Smaller checkpoints:** `"light"` and `"smallest"` modes (about 2x and 3x smaller), and trainable-only checkpoints for frozen backbones.
 - **Storage that outlives the session:** Hugging Face Hub or Google Drive, with resume on another machine or platform (Kaggle to Colab).
 - **Colab auto-shutdown:** releases the runtime once the final checkpoint is confirmed in storage, so idle time doesn't use quota.
+- **Both of Kaggle's T4 GPUs:** `efficio.launch(train)` trains with DistributedDataParallel, 1.54x faster per epoch on Kaggle 2x T4, and a run stopped on two GPUs resumes on one.
+- **LoRA and QLoRA fine-tuning:** with peft, checkpoints hold only the adapter (12.7 MB instead of 1206 MB for Qwen2.5-0.5B on a Colab T4), and 4-bit or 8-bit base models stay where they were loaded.
 - **Framework callbacks:** Hugging Face Trainer and PyTorch Lightning (`efficio.adapters`).
 - **An end-of-run report:** where the time went, GPU use and plain-language tips.
 
