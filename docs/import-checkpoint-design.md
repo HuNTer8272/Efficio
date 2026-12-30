@@ -1,7 +1,7 @@
 # Design: continuing a run that was trained without Efficio (0.3.4)
 
-Status: **proposal, nothing implemented**. The open questions in section 8 need an answer before
-the implementation starts. Everything marked "measured" was run on CPU against 0.3.3 (torch 2.16,
+Status: **design approved, implementation next**. The open questions in section 8 are answered in
+"Decisions" at the end. Everything marked "measured" was run on CPU against 0.3.3 (torch 2.16,
 transformers 5.27, lightning 2.6); nothing has run on a GPU.
 
 ## Goal
@@ -251,6 +251,8 @@ CPU tests (`tests/test_import.py`; the framework cases skip without the package)
   the folder unchanged;
 - import, budget stop, resume: bit-identical to an import that was not stopped;
 - a second session ignores the import; one through storage with an empty local folder too;
+- the scheduler warning: printed once after an import with a scheduler, never without one or in a
+  later session that resumes;
 - two gloo processes; the native hand-off of section 1 for both adapters.
 
 GPU check (`benchmarks/verify_import.py`), with PASS/FAIL lines:
@@ -262,13 +264,16 @@ GPU check (`benchmarks/verify_import.py`), with PASS/FAIL lines:
 
 The README says "Available" only after this passes, with its measured numbers.
 
-## 7. Implementation plan (after this design is approved)
+## 7. Implementation plan
 
-1. `checkpoint/importer.py`: detection, safe reading, prefixes, tied weights, checks, payload.
-2. `Run.import_checkpoint()`, the import step in `_resume()`, the log and report lines.
+1. `checkpoint/importer.py`: detection, safe reading, prefixes, tied weights, checks, payload. The
+   two plain formats first, then Trainer folders and Lightning `.ckpt` files.
+2. `Run.import_checkpoint()`, the import step in `_resume()`, the log and report lines, the
+   scheduler warning (Q3).
 3. `import_checkpoint()` on the adapters.
 4. Tests, then `verify_import.py`.
-5. Usage guide ("Continue a run trained without Efficio"), troubleshooting, CHANGELOG.
+5. Usage guide ("Continue a run trained without Efficio", including how to set the LR schedule for
+   the remaining epochs), troubleshooting, CHANGELOG.
 6. GPU runs, then the README status.
 
 ## 8. Open questions
@@ -309,3 +314,23 @@ into `Run` first and keep the documented hand-off, which already works.
 
 **Q8. Remove the `model.` prefix automatically?** It is a guess, unlike `module.`. Proposal: yes,
 under the rule in section 2 (every key has it, and the result matches completely), with a log line.
+
+## Decisions
+
+All eight proposals were accepted, with one addition (Q3).
+
+- **Q1 (framework checkpoints):** handed to their own trainer, which keeps the step, epoch and
+  scheduler. Counters are reset only for imports into `Run`.
+- **Q2 (where the call goes):** `run.import_checkpoint(path)`, before `prepare()`.
+- **Q3 (counters and scheduler):** reset only in 0.3.4; no `epoch=` yet. **Addition:** when a
+  scheduler is passed to `prepare()` and the import takes place, Efficio prints a one-time warning
+  that the LR schedule restarts from its beginning, and points to the usage guide on setting it
+  for the remaining epochs.
+- **Q4 (optimizer state that doesn't fit):** `optimizer="auto"` warns and keeps the weights, `True`
+  raises, `False` never reads it.
+- **Q5 (learning rate and other hyperparameters):** from the script. Where the file's value differs,
+  both are logged.
+- **Q6 (unsafe files):** a file that `weights_only=True` refuses raises; `trust_file=True` opts in.
+- **Q7 (formats):** all four in 0.3.4. The two plain formats are implemented first.
+- **Q8 (`model.` prefix):** removed only when every key has it and the result matches the model
+  exactly, with a log line.
